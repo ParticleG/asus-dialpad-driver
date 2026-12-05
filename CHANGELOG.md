@@ -39,6 +39,8 @@
 - Change touchpad send-events with the first method that works on the current desktop (gsettings only in GNOME); `synclient` no longer inverts the requested state and `xinput` runs once.
 - Follow one finger on the dial: palms and other contacts no longer steal or feed it, lifting the followed finger releases the gesture, and a touch that started outside the ring never turns the dial. Rotation adds hysteresis, debounce and speed-based acceleration of relative (scroll) events, ported from Turnpad.
 - Keep touches on the DialPad from moving the pointer on every desktop, including niri: while the DialPad is on, the driver grabs the touchpad and forwards only the touches that did not begin on the dial to a virtual copy of it. Send-events switching remains the fallback.
+- Layout schema version 2: groups of functions chosen from a list, macros (`steps` with keys, commands and waits), lists of alternative modifiers such as either Ctrl key, and window-title `contexts` that replace an application's profile. Version 1 layouts are unchanged.
+- Run commands and macros in order on an action thread, so a slow or long-running command no longer freezes the dial; values shown after an action wait for its commands.
 - Keep upstream's dropped-event recovery semantics in the runtime owner: a contact that was down while frames were lost is ignored until it lifts, so an interrupted gesture cannot run its release action.
 - Remove the hidraw udev rule under the name the installer creates, and treat it as an owned artifact during partial-install removal.
 

@@ -80,7 +80,7 @@ class NormalizationTests(unittest.TestCase):
                 self.assertEqual(clockwise[0].keys, ("REL_WHEEL", "REL_WHEEL_HI_RES"))
                 self.assertEqual(clockwise[0].values, (1, 120))
                 self.assertIsNone(clockwise[0].metadata.value_query)
-                self.assertEqual(clockwise[1].modifier, "KEY_LEFTSHIFT")
+                self.assertEqual(clockwise[1].modifiers, ("KEY_LEFTSHIFT",))
                 self.assertEqual(clockwise[1].values, ())
                 self.assertIn("pactl", clockwise[1].metadata.value_query)
                 self.assertEqual(fallback.actions["counterclockwise"][0].values, (-1, -120))
@@ -171,7 +171,7 @@ class NormalizationTests(unittest.TestCase):
     def test_malformed_envelopes_geometry_and_functions_fail_without_loss(self):
         changes = (
             (lambda raw: raw.update(schema_version=True), "$.schema_version"),
-            (lambda raw: raw.update(schema_version=2), "$.schema_version"),
+            (lambda raw: raw.update(schema_version=3), "$.schema_version"),
             (lambda raw: raw.update(future_extension={}), "$.future_extension"),
             (lambda raw: raw["app_shortcuts"].pop("none"), "$.app_shortcuts.none"),
             (lambda raw: raw["geometry"].update(circle_diameter=0), "$.geometry.circle_diameter"),

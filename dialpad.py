@@ -43,7 +43,7 @@ from pathlib import Path
 
 from dialpad_layout import resolve_layout, revision_bytes
 from dialpad_layout_linux import (
-    load_layout, compile_layout, validate_device_geometry, read_config,
+    load_layout, compile_layout, compile_contexts, validate_device_geometry, read_config,
     update_config, requested_layout, save_recovery, load_recovery, StatusServer,
     close_virtual_device, select_keyboard_device, read_gnome_input_source,
 )
@@ -445,9 +445,10 @@ def parse_settings(parser):
 def prepare_loaded_layout(loaded, settings):
     validate_device_geometry(loaded.layout, device_bounds)
     compiled = compile_layout(loaded.layout)
-    capabilities, modifier_keys = action_capabilities(compiled)
+    contexts = compile_contexts(loaded.layout)
+    capabilities, modifier_keys = action_capabilities(compiled, contexts)
     return PreparedLayout(loaded, compiled, Geometry.from_layout(loaded.layout.geometry, device_bounds),
-                          settings, capabilities, modifier_keys)
+                          settings, capabilities, modifier_keys, contexts)
 
 
 def prepare_requested_layout():
@@ -602,7 +603,7 @@ def publish_runtime_snapshot(snapshot):
     load_all_config_values(snapshot.prepared.settings)
     if socket_enabled:
         send_to_socket({"titles": multi_app_mode_titles, "icons": multi_app_mode_icons,
-                        "title": None, "selected_index": None, "value": None})
+                        "title": None, "selected_index": None, "value": None, "group": None})
         request_ring_metadata(snapshot)
 
 def x11_active_window():
@@ -633,7 +634,22 @@ def emulate_shortcuts(shortcuts, touch_input, pressed, held_modifiers, duration_
         send_key_event(shortcut["key"], shortcut.get("event_values"), scale)
     if shortcut.get("command"):
         execute_command(shortcut["command"])
+    if shortcut.get("steps"):
+        steps = shortcut["steps"]
+        runtime.actions.submit(lambda: run_steps(steps, scale))
     return shortcut
+
+
+def run_steps(steps, scale=1):
+    """A macro, on the action thread: its waits never hold up the touchpad."""
+    for step in steps:
+        if "wait" in step:
+            sleep(step["wait"])
+        elif "command" in step:
+            launch_command(step["command"])
+        else:
+            send_key_event(step["key"], step.get("event_values"), scale)
+
 
 def send_key_event(key_code, event_values=None, scale=1):
     codes = key_code if isinstance(key_code, (list, tuple)) else (key_code,)
@@ -672,7 +688,7 @@ def activate_dialpad(persist=True):
 
         if multi_app_mode:
             send_to_socket({"titles": multi_app_mode_titles, "icons": multi_app_mode_icons,
-                            "title": None, "selected_index": None})
+                            "title": None, "selected_index": None, "group": None})
 
 def deactivate_dialpad(persist=True):
     global dialpad
@@ -723,11 +739,31 @@ def get_current_value(shortcut_entry):
     return None
 
 
-def execute_command(command):
+# How long the action thread waits for a command before the next action. A
+# quick command (a volume step, a setting) finishes first, so actions and the
+# values shown afterwards stay in order; a program that keeps running is left
+# running.
+COMMAND_WAIT = 2
+# How long a displayed value waits for the actions queued before it.
+METADATA_WAIT = 5
+
+
+def launch_command(command):
     try:
-        subprocess.run(command, shell=True, check=True)
-    except subprocess.CalledProcessError as e:
-        log.error(f"Failed to execute command: {e}")
+        process = subprocess.Popen(command, shell=True, start_new_session=True,
+                                   stdin=subprocess.DEVNULL)
+    except OSError:
+        log.exception("Failed to execute command %r", command)
+        return
+    try:
+        if process.wait(COMMAND_WAIT):
+            log.error("Command %r exited with status %s", command, process.returncode)
+    except subprocess.TimeoutExpired:
+        log.debug("Command %r keeps running", command)
+
+
+def execute_command(command):
+    runtime.actions.submit(lambda: launch_command(command))
 
 
 pressed_keys = frozenset()
@@ -739,21 +775,27 @@ def request_ring_metadata(snapshot):
     names = snapshot.function_names
     profile, titles = snapshot.profile, snapshot.function_titles
     previous_icons = tuple(multi_app_mode_icons)
+    done = runtime.actions.barrier()
     def query():
+        # Show the state the queued commands leave behind.
+        done.wait(METADATA_WAIT)
         icons = list(previous_icons)
         for index, name in enumerate(names):
             if name is not None:
                 entry = profile[name]
                 if entry.get("icons") and entry.get("value_query"):
                     icons[index] = entry["icons"].get(get_current_value(entry), icons[index])
-        return {"titles": list(titles), "icons": icons, "title": None, "selected_index": None}
+        return {"titles": list(titles), "icons": icons, "title": None, "selected_index": None,
+                "group": None}
     runtime.request_metadata(query)
 
 
 def request_action_metadata(entry, fallback, payload):
     if not socket_enabled:
         return
+    done = runtime.actions.barrier()
     def query():
+        done.wait(METADATA_WAIT)
         value = get_current_value(entry)
         if value is None:
             value = get_current_value(fallback)
@@ -764,29 +806,91 @@ def gesture_modifiers(snapshot):
     return pressed_keys & snapshot.prepared.modifiers
 
 
-def gesture_feedback(gesture):
+def active_function(gesture, snapshot=None):
+    """The selected function's entry; inside a group, the item in use."""
+    if not gesture.selected_function:
+        return {}
+    entry = (snapshot or gesture.snapshot).profile.get(gesture.selected_function, {})
+    if gesture.group_item is not None:
+        return entry.get("items", {}).get(gesture.group_item, {})
+    return entry
+
+
+def group_feedback(gesture, snapshot):
+    """The open group list for the overlay; None while no list is open."""
+    if gesture.group is None or gesture.center_activated:
+        return None
+    group = snapshot.profile[gesture.group]
+    items = group["items"]
+    return {"title": group.get("title", gesture.group),
+            "items": [entry.get("title", name) for name, entry in items.items()],
+            "icons": [entry.get("icon") for entry in items.values()],
+            # -1 is the way back to the dial.
+            "index": gesture.group_index}
+
+
+def gesture_feedback(gesture, snapshot=None):
     """Keep the pinned function identity separate from its display title."""
-    selected_index = (gesture.snapshot.function_names.index(gesture.selected_function)
+    snapshot = snapshot or gesture.snapshot
+    selected_index = (snapshot.function_names.index(gesture.selected_function)
                       if gesture.selected_function is not None else None)
-    return {"selected_index": selected_index, "title": gesture.display_title}
+    return {"selected_index": selected_index, "title": gesture.display_title,
+            "group": group_feedback(gesture, snapshot)}
+
+
+def highlight_group_entry(gesture, snapshot):
+    group = snapshot.profile[gesture.group]
+    if gesture.group_index < 0:
+        gesture.display_title = group.get("title", gesture.group)
+    else:
+        name = list(group["items"])[gesture.group_index]
+        gesture.display_title = group["items"][name].get("title", name)
+
+
+def choose_group_entry(gesture, snapshot):
+    """The centre in an open list: back to the dial, run a command, or use an item."""
+    group = snapshot.profile[gesture.group]
+    if gesture.group_index < 0:
+        gesture.display_title = group.get("title", gesture.group)
+        gesture.group, gesture.group_index = None, 0
+        return
+    name = list(group["items"])[gesture.group_index]
+    entry = group["items"][name]
+    gesture.display_title = entry.get("title", name)
+    if entry.get("command"):
+        # A command-only item runs and the list stays open.
+        execute_command(entry["command"])
+    else:
+        gesture.group_item, gesture.center_activated = name, True
 
 
 def center_action(gesture, pressed, now):
     snapshot = gesture.snapshot
     profile = snapshot.profile
-    selected = profile.get(gesture.selected_function, {}) if gesture.selected_function else {}
+    selected = active_function(gesture)
     mapping = selected if gesture.center_activated and "center" in selected else profile
     shortcut = emulate_shortcuts(mapping, "center", pressed, gesture_modifiers(snapshot),
                                  now - gesture.center_entered)
     if shortcut is None:
         return False
     if gesture.selected_function:
-        if selected.get("command"):
+        if gesture.group is not None and not gesture.center_activated:
+            choose_group_entry(gesture, snapshot)
+        elif "items" in selected:
+            gesture.group, gesture.group_index = gesture.selected_function, 0
+            highlight_group_entry(gesture, snapshot)
+        elif selected.get("command"):
             execute_command(selected["command"])
+            gesture.display_title = selected.get("title", gesture.selected_function)
         else:
             gesture.center_activated = not gesture.center_activated
-        gesture.display_title = selected.get("title", gesture.selected_function)
-        request_action_metadata(shortcut, selected, gesture_feedback(gesture))
+            if not gesture.center_activated and gesture.group_item is not None:
+                # Leaving a group's item goes back to its list.
+                gesture.group_item = None
+                highlight_group_entry(gesture, snapshot)
+            else:
+                gesture.display_title = selected.get("title", gesture.selected_function)
+        request_action_metadata(shortcut, active_function(gesture), gesture_feedback(gesture))
     else:
         gesture.display_title = shortcut.get("title", gesture.display_title)
         request_action_metadata(shortcut, {}, {"input": "center", **gesture_feedback(gesture)})
@@ -795,13 +899,13 @@ def center_action(gesture, pressed, now):
 
 def rotation_action(gesture, direction, pressed, now, scale=1):
     profile = gesture.snapshot.profile
-    selected = profile.get(gesture.selected_function, {}) if gesture.selected_function else {}
+    selected = active_function(gesture)
     mapping = selected if gesture.center_activated else profile
     shortcut = emulate_shortcuts(mapping, direction, pressed, gesture_modifiers(gesture.snapshot),
                                  now - gesture.started, scale)
     if shortcut is not None:
         gesture.display_title = shortcut.get("title", selected.get("title",
-                                    gesture.selected_function or gesture.display_title))
+                                    gesture.group_item or gesture.selected_function or gesture.display_title))
         request_action_metadata(shortcut, selected,
                                 {"input": direction, **gesture_feedback(gesture)})
     return shortcut
@@ -827,10 +931,15 @@ def finish_gesture(now, cancelled=False):
         else:
             gesture.finish()
         if not gesture.center_activated and any(snapshot.function_names) and socket_enabled:
-            send_to_socket({"titles": list(snapshot.function_titles),
-                            "icons": list(multi_app_mode_icons), "title": None,
-                            "selected_index": None})
-            request_ring_metadata(snapshot)
+            if gesture.group is not None:
+                send_to_socket({"titles": list(snapshot.function_titles),
+                                "icons": list(multi_app_mode_icons),
+                                **gesture_feedback(gesture, snapshot)})
+            else:
+                send_to_socket({"titles": list(snapshot.function_titles),
+                                "icons": list(multi_app_mode_icons), "title": None,
+                                "selected_index": None, "group": None})
+                request_ring_metadata(snapshot)
     finally:
         gesture.release_pending = False
 
@@ -944,7 +1053,7 @@ def process_touch_frame(now):
         if socket_enabled:
             send_to_socket({"input": "center", "value": 0, **gesture_feedback(gesture)})
 
-    if any(snapshot.function_names) and not gesture.center_activated:
+    if any(snapshot.function_names) and not gesture.center_activated and gesture.group is None:
         current_slice = slice_index(angle, len(snapshot.function_names))
         if current_slice != gesture.last_slice:
             gesture.last_slice = current_slice
@@ -957,7 +1066,21 @@ def process_touch_frame(now):
                                 "icons": list(multi_app_mode_icons),
                                 **gesture_feedback(gesture)})
         return
-    selected = snapshot.profile.get(gesture.selected_function, {}) if gesture.selected_function else {}
+    if gesture.group is not None and not gesture.center_activated:
+        # An open list: each step moves the highlight, from back (-1) to the last item.
+        group = snapshot.profile[gesture.group]
+        crossed = gesture.rotation.update(angle, now, group.get("treshold", default_treshold))
+        if crossed is not None:
+            step = 1 if crossed[0] == "clockwise" else -1
+            index = max(-1, min(len(group["items"]) - 1, gesture.group_index + step))
+            if index != gesture.group_index:
+                gesture.group_index = index
+                highlight_group_entry(gesture, snapshot)
+                runtime.invalidate_metadata()
+                if socket_enabled:
+                    send_to_socket(gesture_feedback(gesture))
+        return
+    selected = active_function(gesture)
     mapping = selected if gesture.center_activated else snapshot.profile
     held_modifiers = gesture_modifiers(snapshot)
     held_for = now - gesture.started

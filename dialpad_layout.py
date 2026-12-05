@@ -33,9 +33,18 @@ GEOMETRY_FIELDS = (
     "circle_center_y",
 )
 DIRECTIONS = ("center", "clockwise", "counterclockwise")
+SCHEMA_VERSIONS = (1, 2)
 _METADATA_FIELDS = {"title", "icon", "icons", "unit", "value", "treshold"}
-_ACTION_FIELDS = _METADATA_FIELDS | {"key", "command", "modifier", "trigger", "duration"}
-_FUNCTION_FIELDS = _METADATA_FIELDS | set(DIRECTIONS) | {"command"}
+_ACTION_FIELDS = _METADATA_FIELDS | {"key", "command", "modifier", "trigger", "duration", "steps"}
+_STEP_FIELDS = {"key", "value", "command", "wait"}
+_FUNCTION_FIELDS = _METADATA_FIELDS | set(DIRECTIONS) | {"command", "items"}
+_CONTEXT_FIELDS = {"name", "title", "profile"}
+# A macro wait, in seconds.
+WAIT_MAX = 60
+# Window-title conditions are plain text, never regular expressions: a pattern
+# could freeze the driver on every window change.
+CONTEXT_TITLE_MAX = 200
+CONTEXT_WINDOW_TITLE_MAX = 500
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
 _MODULE_DIR = Path(__file__).resolve().parent
 
@@ -64,15 +73,27 @@ class Metadata:
 
 
 @dataclass(frozen=True)
+class Step:
+    """One macro step: a key chord tap, relative events, a command, or a wait."""
+    kind: str
+    keys: tuple[str, ...] = ()
+    values: tuple[int, ...] = ()
+    command: str | None = None
+    wait: float = 0.0
+
+
+@dataclass(frozen=True)
 class Action:
     kind: str
     keys: tuple[str, ...] = ()
     values: tuple[int, ...] = ()
     command: str | None = None
-    modifier: str | None = None
+    # Alternatives: the action applies while any of these keys is held.
+    modifiers: tuple[str, ...] = ()
     trigger: str = "release"
     duration: float = 0.0
     metadata: Metadata = field(default_factory=Metadata)
+    steps: tuple[Step, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -80,6 +101,8 @@ class Function:
     actions: dict[str, tuple[Action, ...]]
     metadata: Metadata = field(default_factory=Metadata)
     command: str | None = None
+    # A group: its functions, chosen from a list, one level deep.
+    items: dict[str, "Function"] | None = None
 
 
 @dataclass(frozen=True)
@@ -89,11 +112,21 @@ class Profile:
 
 
 @dataclass(frozen=True)
+class Context:
+    """An application's profile while its window title matches ``title``."""
+    title: str
+    alternatives: tuple[str, ...]
+    profile: Profile
+    name: str | None = None
+
+
+@dataclass(frozen=True)
 class Layout:
     document: dict
     geometry: dict
     name: str | None
     profiles: dict[str, Profile]
+    contexts: dict[str, tuple[Context, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -104,6 +137,17 @@ class LayoutSource:
     provenance: str
     builtin: bool
     overrides: tuple[Path, ...] = ()
+
+
+def title_alternatives(title: str) -> tuple[str, ...]:
+    """The ``|``-separated, case-folded parts of a window-title condition."""
+    return tuple(part.strip().casefold() for part in title.split("|") if part.strip())
+
+
+def title_matches(alternatives, window_title: str | None) -> bool:
+    """Whether the window title contains any alternative (plain text)."""
+    haystack = (window_title or "")[:CONTEXT_WINDOW_TITLE_MAX].casefold()
+    return any(part in haystack for part in alternatives)
 
 
 def _field(path: str, key: str) -> str:
@@ -173,6 +217,11 @@ def _event_set() -> frozenset[str]:
 class _Validator:
     def __init__(self) -> None:
         self.issues: list[Issue] = []
+        self.version = SCHEMA_VERSIONS[-1]
+
+    def requires_v2(self, path: str, feature: str) -> None:
+        if self.version < 2:
+            self.error(path, f"{feature} requires schema_version 2")
 
     def error(self, path: str, message: str) -> None:
         self.issues.append(Issue("error", path, message))
@@ -242,9 +291,8 @@ class _Validator:
             threshold = self.number(value["treshold"], _field(path, "treshold"), positive=True)
         return Metadata(title, icon, unit, query, icons, threshold)
 
-    def action(self, value: Any, path: str) -> Action:
-        value = self.object(value, path)
-        self.fields(value, _ACTION_FIELDS, path)
+    def key_events(self, value: dict, path: str) -> tuple[tuple[str, ...], tuple[int, ...], bool]:
+        """``key`` with the integer ``value`` array that relative events need."""
         keys: list[str] = []
         if "key" in value:
             key = value["key"]
@@ -275,18 +323,64 @@ class _Validator:
                         self.error(f"{_field(path, 'value')}[{index}]", "expected a signed 32-bit integer event value")
                     else:
                         values.append(number)
+        return tuple(keys), tuple(values), relative
+
+    def modifiers(self, value: Any, path: str) -> tuple[str, ...]:
+        if not isinstance(value, list):
+            event = self.event(value, path, modifier=True)
+            return (event,) if event is not None else ()
+        self.requires_v2(path, "a list of alternative modifiers")
+        if not value:
+            self.error(path, "expected at least one modifier")
+        events = (self.event(name, f"{path}[{index}]", modifier=True) for index, name in enumerate(value))
+        return tuple(event for event in events if event is not None)
+
+    def step(self, value: Any, path: str) -> Step:
+        value = self.object(value, path)
+        self.fields(value, _STEP_FIELDS, path)
+        kinds = [name for name in ("key", "command", "wait") if name in value]
+        if len(kinds) != 1:
+            self.error(path, "a step has exactly one of key, command, or wait")
+            return Step("wait")
+        if kinds[0] == "wait":
+            wait = self.number(value["wait"], _field(path, "wait"), positive=True)
+            if wait > WAIT_MAX:
+                self.error(_field(path, "wait"), f"must not exceed {WAIT_MAX} seconds")
+            return Step("wait", wait=wait)
+        if kinds[0] == "command":
+            return Step("command", command=self.string(value, "command", path))
+        keys, values, relative = self.key_events(value, path)
+        if "value" in value and not relative:
+            self.error(_field(path, "value"), "only relative events take a value array")
+        return Step("relative" if relative else "keys", keys, values)
+
+    def steps(self, value: Any, path: str) -> tuple[Step, ...]:
+        if not isinstance(value, list) or not value:
+            self.error(path, "expected a nonempty array of steps")
+            return ()
+        return tuple(self.step(item, f"{path}[{index}]") for index, item in enumerate(value))
+
+    def action(self, value: Any, path: str) -> Action:
+        value = self.object(value, path)
+        self.fields(value, _ACTION_FIELDS, path)
+        keys, values, relative = self.key_events(value, path)
         command = self.string(value, "command", path)
-        modifier = None
-        if "modifier" in value:
-            modifier = self.event(value["modifier"], _field(path, "modifier"), modifier=True)
+        modifiers = self.modifiers(value["modifier"], _field(path, "modifier")) if "modifier" in value else ()
         trigger = value.get("trigger", "release")
         if not isinstance(trigger, str) or trigger not in ("immediate", "release"):
             self.error(_field(path, "trigger"), "expected 'immediate' or 'release'")
             trigger = "release"
         duration = self.number(value.get("duration", 0), _field(path, "duration"), nonnegative=True)
         metadata = self.metadata(value, path, relative=relative)
-        kind = "relative" if relative else "keys" if keys else "command" if command is not None else "control"
-        return Action(kind, tuple(keys), tuple(values), command, modifier, trigger, duration, metadata)
+        steps: tuple[Step, ...] = ()
+        if "steps" in value:
+            self.requires_v2(_field(path, "steps"), "a macro")
+            if keys or command is not None:
+                self.error(_field(path, "steps"), "a macro cannot also have a key or command")
+            steps = self.steps(value["steps"], _field(path, "steps"))
+        kind = ("macro" if "steps" in value else "relative" if relative else "keys" if keys
+                else "command" if command is not None else "control")
+        return Action(kind, keys, values, command, modifiers, trigger, duration, metadata, steps)
 
     def actions(self, value: Any, path: str) -> tuple[Action, ...]:
         if isinstance(value, dict):
@@ -296,12 +390,25 @@ class _Validator:
             return ()
         return tuple(self.action(action, f"{path}[{index}]") for index, action in enumerate(value))
 
-    def function(self, value: Any, path: str) -> Function:
+    def function(self, value: Any, path: str, *, in_group: bool = False) -> Function:
         value = self.object(value, path)
         self.fields(value, _FUNCTION_FIELDS, path)
         actions = {key: self.actions(item, _field(path, key))
                    for key, item in value.items() if key in DIRECTIONS}
-        return Function(actions, self.metadata(value, path), self.string(value, "command", path))
+        items = None
+        if "items" in value:
+            items_path = _field(path, "items")
+            self.requires_v2(items_path, "a group")
+            if in_group:
+                self.error(items_path, "a group item cannot be a group")
+            elif actions or "command" in value:
+                self.error(items_path, "a group has no actions or command of its own")
+            raw_items = self.object(value["items"], items_path)
+            if isinstance(value["items"], dict) and not raw_items:
+                self.error(items_path, "a group needs at least one item")
+            items = {name: self.function(item, _field(items_path, name), in_group=True)
+                     for name, item in raw_items.items()}
+        return Function(actions, self.metadata(value, path), self.string(value, "command", path), items)
 
     def profile(self, value: Any, path: str) -> Profile:
         value = self.object(value, path)
@@ -314,9 +421,30 @@ class _Validator:
                 functions[key] = self.function(item, _field(path, key))
         return Profile(actions, functions)
 
+    def context(self, value: Any, path: str) -> Context:
+        value = self.object(value, path)
+        self.fields(value, _CONTEXT_FIELDS, path)
+        name = self.string(value, "name", path)
+        title = self.string(value, "title", path)
+        alternatives: tuple[str, ...] = ()
+        if "title" not in value:
+            self.error(_field(path, "title"), "a context needs a window-title condition")
+        elif title is not None:
+            alternatives = title_alternatives(title)
+            if len(title) > CONTEXT_TITLE_MAX:
+                self.error(_field(path, "title"), f"must not exceed {CONTEXT_TITLE_MAX} characters")
+            elif not alternatives:
+                self.error(_field(path, "title"), "has no text to look for")
+        if "profile" not in value:
+            self.error(_field(path, "profile"), "a context needs its own profile")
+            profile = Profile({}, {})
+        else:
+            profile = self.profile(value["profile"], _field(path, "profile"))
+        return Context(title or "", alternatives, profile, name)
+
 
 def normalize_document(document: dict) -> Layout:
-    """Validate v1 and build a normalized view, without changing the document."""
+    """Validate a supported schema version and build a normalized view, without changing the document."""
     validator = _Validator()
     try:
         copied = _copy_json(document, "$", validator.issues, set())
@@ -325,9 +453,12 @@ def normalize_document(document: dict) -> Layout:
     if validator.issues:
         raise ValidationError(validator.issues)
     copied = validator.object(copied, "$")
-    validator.fields(copied, {"schema_version", "name", "geometry", "app_shortcuts"}, "$")
-    if type(copied.get("schema_version")) is not int or copied.get("schema_version") != 1:
-        validator.error("$.schema_version", "expected supported schema version 1")
+    validator.fields(copied, {"schema_version", "name", "geometry", "app_shortcuts", "contexts"}, "$")
+    version = copied.get("schema_version")
+    if type(version) is int and version in SCHEMA_VERSIONS:
+        validator.version = version
+    else:
+        validator.error("$.schema_version", "expected supported schema version 1 or 2")
     name = validator.string(copied, "name", "$")
     geometry = validator.object(copied.get("geometry"), "$.geometry")
     validator.fields(geometry, set(GEOMETRY_FIELDS), "$.geometry")
@@ -342,9 +473,21 @@ def normalize_document(document: dict) -> Layout:
         validator.error("$.app_shortcuts.none", "required fallback mapping is missing")
     profiles = {key: validator.profile(value, _field("$.app_shortcuts", key))
                 for key, value in mappings.items()}
+    contexts = {}
+    if "contexts" in copied:
+        validator.requires_v2("$.contexts", "window-title contexts")
+        for app, entries in validator.object(copied["contexts"], "$.contexts").items():
+            app_path = _field("$.contexts", app)
+            if app not in mappings:
+                validator.error(app_path, "no application mapping has this name")
+            if not isinstance(entries, list) or not entries:
+                validator.error(app_path, "expected a nonempty array of contexts")
+                continue
+            contexts[app] = tuple(validator.context(entry, f"{app_path}[{index}]")
+                                  for index, entry in enumerate(entries))
     if validator.issues:
         raise ValidationError(validator.issues)
-    return Layout(copied, geometry, name, profiles)
+    return Layout(copied, geometry, name, profiles, contexts)
 
 
 class _Pairs(list):

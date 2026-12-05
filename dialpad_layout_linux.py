@@ -224,13 +224,7 @@ def load_layout(identifier, config_dir, install_dir=None, *, trusted_python=Fals
     return LoadedLayout(layout, source, revision)
 
 
-def compile_layout(layout: Layout, *, libevdev_module=None) -> dict:
-    """Resolve normalized actions against installed libevdev, without effects.
-
-    Consumers receive separate event_values and value_query fields. The legacy
-    overloaded value field does not cross this boundary. Modifier alternatives
-    are stably prioritized once, rather than sorted for each input event.
-    """
+def _profile_compiler(libevdev_module):
     if libevdev_module is None:
         import libevdev as libevdev_module
 
@@ -251,6 +245,25 @@ def compile_layout(layout: Layout, *, libevdev_module=None) -> dict:
             result["icons"] = dict(meta.icons)
         return result
 
+    def events(item, keys, values, relative, path):
+        codes = [event(name, path + ".key") for name in keys]
+        item["key"] = codes[0] if len(codes) == 1 and not relative else codes
+        if values:
+            item["event_values"] = list(values)
+
+    def steps(entries, path):
+        result = []
+        for index, step in enumerate(entries):
+            if step.kind == "wait":
+                result.append({"wait": step.wait})
+            elif step.kind == "command":
+                result.append({"command": step.command})
+            else:
+                item = {}
+                events(item, step.keys, step.values, step.kind == "relative", f"{path}[{index}]")
+                result.append(item)
+        return result
+
     def actions(entries, path):
         result = []
         for index, action in enumerate(entries):
@@ -258,37 +271,62 @@ def compile_layout(layout: Layout, *, libevdev_module=None) -> dict:
             item = metadata(action.metadata)
             item.update(kind=action.kind, trigger=action.trigger, duration=action.duration)
             if action.keys:
-                keys = [event(name, item_path + ".key") for name in action.keys]
-                item["key"] = keys[0] if len(keys) == 1 and action.kind != "relative" else keys
-            if action.values:
-                item["event_values"] = list(action.values)
+                events(item, action.keys, action.values, action.kind == "relative", item_path)
             if action.command is not None:
                 item["command"] = action.command
-            if action.modifier is not None:
-                item["modifier"] = event(action.modifier, item_path + ".modifier")
+            if action.steps:
+                item["steps"] = steps(action.steps, item_path + ".steps")
+            if action.modifiers:
+                codes = tuple(event(name, item_path + ".modifier") for name in action.modifiers)
+                item["modifier"] = codes[0] if len(codes) == 1 else codes
             result.append(item)
         result.sort(key=lambda item: "modifier" not in item)
         return result
 
-    result = {}
-    for app, profile in layout.profiles.items():
-        path = f"$.app_shortcuts[{app!r}]"
+    def function(value, path):
+        result = metadata(value.metadata)
+        if value.command is not None:
+            result["command"] = value.command
+        result.update({
+            direction: actions(entries, path + "." + direction)
+            for direction, entries in value.actions.items()
+        })
+        if value.items is not None:
+            result["items"] = {name: function(item, path + f".items[{name!r}]")
+                               for name, item in value.items.items()}
+        return result
+
+    def profile(value, path):
         compiled = {
             direction: actions(entries, path + "." + direction)
-            for direction, entries in profile.actions.items()
+            for direction, entries in value.actions.items()
         }
-        for name, function in profile.functions.items():
-            function_path = path + f"[{name!r}]"
-            value = metadata(function.metadata)
-            if function.command is not None:
-                value["command"] = function.command
-            value.update({
-                direction: actions(entries, function_path + "." + direction)
-                for direction, entries in function.actions.items()
-            })
-            compiled[name] = value
-        result[app] = compiled
-    return result
+        for name, item in value.functions.items():
+            compiled[name] = function(item, path + f"[{name!r}]")
+        return compiled
+
+    return profile
+
+
+def compile_layout(layout: Layout, *, libevdev_module=None) -> dict:
+    """Resolve normalized actions against installed libevdev, without effects.
+
+    Consumers receive separate event_values and value_query fields. The legacy
+    overloaded value field does not cross this boundary. Modifier alternatives
+    are stably prioritized once, rather than sorted for each input event.
+    """
+    profile = _profile_compiler(libevdev_module)
+    return {app: profile(value, f"$.app_shortcuts[{app!r}]") for app, value in layout.profiles.items()}
+
+
+def compile_contexts(layout: Layout, *, libevdev_module=None) -> dict:
+    """Window-title variants by application: ``{app: ((alternatives, profile), ...)}``."""
+    profile = _profile_compiler(libevdev_module)
+    return {
+        app: tuple((context.alternatives, profile(context.profile, f"$.contexts[{app!r}][{index}].profile"))
+                   for index, context in enumerate(contexts))
+        for app, contexts in layout.contexts.items()
+    }
 
 
 def validate_device_geometry(layout: Layout, bounds: dict | None) -> None:

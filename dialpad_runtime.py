@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 import logging
 import math
 import os
+import queue
 import threading
 import uuid
 
@@ -28,16 +29,30 @@ CONTACT_KEYS = frozenset((
 ))
 
 
-def select_profile(compiled, binary=None, title=None, suppress=False):
-    """Keep ordered binary-before-title matching, including explicit empty rules."""
+# The window title a context condition looks at (see dialpad_layout.title_matches).
+CONTEXT_WINDOW_TITLE_MAX = 500
+
+
+def select_profile(compiled, binary=None, title=None, suppress=False, contexts=None):
+    """Keep ordered binary-before-title matching, including explicit empty rules.
+
+    ``contexts`` maps a rule to ``((title alternatives, profile), ...)``: the
+    first whose alternative the window title contains replaces the profile.
+    """
+    name = "none"
     if not suppress:
         for text in (binary, title):
             if text:
                 lowered = text.lower()
-                for name, profile in compiled.items():
-                    if name != "none" and name in lowered:
-                        return name, profile
-    return "none", compiled["none"]
+                name = next((rule for rule in compiled if rule != "none" and rule in lowered), "none")
+                if name != "none":
+                    break
+    if contexts and name in contexts:
+        haystack = (title or "")[:CONTEXT_WINDOW_TITLE_MAX].casefold()
+        for alternatives, profile in contexts[name]:
+            if any(part in haystack for part in alternatives):
+                return name, profile
+    return name, compiled[name]
 
 
 def function_metadata(profile, minimum=0):
@@ -47,32 +62,51 @@ def function_metadata(profile, minimum=0):
     return names + padding, icons + padding
 
 
-def action_capabilities(compiled):
+def modifier_alternatives(entry):
+    modifier = entry.get("modifier")
+    if modifier is None:
+        return ()
+    return modifier if isinstance(modifier, tuple) else (modifier,)
+
+
+def action_capabilities(compiled, contexts=None):
     keys, modifiers = set(), set()
+
+    def add_keys(entry):
+        key = entry.get("key")
+        if key is not None:
+            keys.update(key if isinstance(key, (list, tuple)) else (key,))
 
     def visit(mapping):
         for name in ACTIONS:
             for entry in mapping.get(name, ()):
-                key = entry.get("key")
-                if key is not None:
-                    keys.update(key if isinstance(key, (list, tuple)) else (key,))
-                if entry.get("modifier") is not None:
-                    modifiers.add(entry["modifier"])
+                add_keys(entry)
+                for step in entry.get("steps", ()):
+                    add_keys(step)
+                modifiers.update(modifier_alternatives(entry))
 
-    for profile in compiled.values():
+    def visit_profile(profile):
         visit(profile)
         for name, function in profile.items():
             if name not in ACTIONS:
                 visit(function)
+                for item in function.get("items", {}).values():
+                    visit(item)
+
+    for profile in compiled.values():
+        visit_profile(profile)
+    for variants in (contexts or {}).values():
+        for _, profile in variants:
+            visit_profile(profile)
     return frozenset(keys), frozenset(modifiers)
 
 
 def matching_action(profile, action, pressed, modifiers, duration=0):
     """Compiled alternatives already have stable modifier-first precedence."""
     for entry in profile.get(action, ()):
-        modifier = entry.get("modifier")
-        if not ((modifier is not None and modifier in modifiers) or
-                (modifier is None and not modifiers)):
+        alternatives = modifier_alternatives(entry)
+        if not (any(modifier in modifiers for modifier in alternatives) or
+                (not alternatives and not modifiers)):
             continue
         if duration < entry.get("duration", 0):
             continue
@@ -113,6 +147,7 @@ class PreparedLayout:
     settings: dict
     capabilities: frozenset
     modifiers: frozenset
+    contexts: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -155,16 +190,22 @@ class GestureState:
     selected_function: str | None = None
     display_title: str | None = None
     center_activated: bool = False
+    # An open group list: the group, its highlighted item (-1 = back to the
+    # dial) and, once one is chosen, the item in use.
+    group: str | None = None
+    group_index: int = 0
+    group_item: str | None = None
     rotation: RotationTracker = field(default_factory=RotationTracker)
     pending_rotation: str | None = None
 
     def begin(self, snapshot, now):
-        # Function confirmation persists across touches, but never snapshots.
-        selected, title, confirmed = self.selected_function, self.display_title, self.center_activated
+        # Function confirmation and an open group persist across touches, but never snapshots.
+        kept = {name: getattr(self, name) for name in (
+            "selected_function", "display_title", "center_activated",
+            "group", "group_index", "group_item")}
         self.reset()
         self.snapshot, self.active, self.started = snapshot, True, now
-        self.selected_function, self.display_title = selected, title
-        self.center_activated = confirmed
+        self.__dict__.update(kept)
 
     def finish(self):
         self.active = self.release_pending = False
@@ -363,6 +404,47 @@ class OutputDevice:
                     pinned.send_events(release)
 
 
+class ActionWorker:
+    """Run macros and commands in order on one thread, never on the input thread."""
+
+    def __init__(self, limit=32):
+        self._queue = queue.Queue(limit)
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="dialpad-actions")
+        self._thread.start()
+
+    def submit(self, job):
+        try:
+            self._queue.put_nowait(job)
+        except queue.Full:
+            logging.getLogger("asus-dialpad-driver").warning(
+                "DialPad action queue is full; dropping an action")
+            return False
+        return True
+
+    def barrier(self):
+        """An event set once every action submitted so far has run."""
+        done = threading.Event()
+        if not self.submit(done.set):
+            done.set()
+        return done
+
+    def _loop(self):
+        while True:
+            job = self._queue.get()
+            if job is None:
+                return
+            try:
+                job()
+            except Exception:
+                logging.getLogger("asus-dialpad-driver").exception("DialPad action failed")
+
+    def close(self):
+        try:
+            self._queue.put_nowait(None)
+        except queue.Full:
+            pass  # A daemon thread; it ends with the process.
+
+
 class CandidateError(Exception):
     def __init__(self, message, requested=None):
         super().__init__(message)
@@ -394,6 +476,7 @@ class RuntimeOwner:
         self.instance_id = str(uuid.uuid4())
         self.wakeup = Wakeup()
         self.output = OutputDevice()
+        self.actions = ActionWorker()
         self.contacts = ContactState()
         self.gesture = GestureState()
         self.current = None
@@ -513,9 +596,11 @@ class RuntimeOwner:
             previous = self.current
         try:
             name, profile = select_profile(prepared.compiled, *window,
-                                           suppress=prepared.settings.get("suppress", False))
+                                           suppress=prepared.settings.get("suppress", False),
+                                           contexts=prepared.contexts)
             unchanged = (
                 previous is not None and name == previous.profile_name and
+                profile == previous.profile and
                 context == previous.context and
                 source_status(prepared.loaded) == source_status(previous.prepared.loaded) and
                 prepared.compiled == previous.prepared.compiled and
@@ -667,4 +752,5 @@ class RuntimeOwner:
                 self.gesture.reset()
             self._candidate = None
         self._dispose_output(output)
+        self.actions.close()
         self.wakeup.close()

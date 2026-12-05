@@ -480,11 +480,47 @@ Version 1 contains `schema_version`, `geometry`, `app_shortcuts`, and optional `
 - `center`, `clockwise`, and `counterclockwise` contain an action object or ordered action list. Other profile keys name functions; a function can contain rotation/center actions, metadata, or only a `command`.
 - `key` is an event-name string or ordered combination. `KEY_`/`BTN_` keys produce a complete press/release sequence; `REL_` events require a corresponding array of signed 32-bit integer `value`s. Mixing key and relative events in one action is rejected.
 - A string `value` is a shell display-value query, not an event value. It is supported on key/command/control metadata and functions, but cannot replace a relative event's numeric values. The runtime separates these meanings during compilation.
-- `command` runs a shell action and can accompany keys. A trigger/duration-only center entry is a valid selection control. Command-only functions need no invented rotation bindings.
-- `trigger` is `release` (default) or `immediate`; `duration` is a nonnegative hold duration in seconds. `modifier` is a single key/button event condition. Modifier-specific alternatives take precedence, preserving their original relative order; unmodified alternatives match when no configured shortcut modifier is held.
+- `command` runs a shell action and can accompany keys. Commands and macros run in order on a separate action thread, never on the touchpad thread: each command gets up to 2 seconds to finish before the next action (so a quick command and the value shown afterwards stay in order), and a program that keeps running is left running in its own session. A trigger/duration-only center entry is a valid selection control. Command-only functions need no invented rotation bindings.
+- `trigger` is `release` (default) or `immediate`; `duration` is a nonnegative hold duration in seconds. `modifier` is a key/button event condition (version 2 also accepts a list of alternatives, such as both Ctrl keys). Modifier-specific alternatives take precedence, preserving their original relative order; unmodified alternatives match when no configured shortcut modifier is held.
 - `title`, `icon`, `icons` (query-result-to-icon mapping), `unit`, and historical `treshold` provide metadata. A display title is not a selected function identifier; labels such as `Scroll` do not require a function with that name.
 - Application matching preserves the existing ordered, case-sensitive rule keys against lowercased binary/title strings: the first binary substring match wins, then the first title substring match, then `none`. The reserved `none` rule never participates in substring matching. Use lowercase rule keys. An explicitly empty matched rule disables its bindings rather than falling back.
 - Rule, function, and action order is preserved by serialization. Unknown fields, duplicate JSON keys, unsupported schema versions, non-finite geometry, invalid event/value combinations, and missing `none` are errors with field paths. Missing device information does not block offline validation.
+
+Version 2 (`"schema_version": 2`) adds four optional features; a version 1 document that uses one is rejected at the field that needs version 2:
+
+```json
+{
+  "schema_version": 2,
+  "geometry": {"top_right_icon_width": 250, "top_right_icon_height": 250, "circle_diameter": 919,
+               "center_button_diameter": 364, "circle_center_x": 586, "circle_center_y": 573},
+  "app_shortcuts": {
+    "code": {
+      "center": [{"trigger": "release", "duration": 0.5}],
+      "Media": {"title": "Media", "items": {
+        "Volume": {"clockwise": [{"key": "KEY_VOLUMEUP", "trigger": "immediate"}],
+                   "counterclockwise": [{"key": "KEY_VOLUMEDOWN", "trigger": "immediate"}]},
+        "Mixer": {"command": "pavucontrol"}
+      }},
+      "Zoom": {
+        "clockwise": [
+          {"key": "KEY_EQUAL", "modifier": ["KEY_LEFTCTRL", "KEY_RIGHTCTRL"], "trigger": "immediate"},
+          {"steps": [{"key": ["KEY_LEFTCTRL", "KEY_S"]}, {"wait": 0.2}, {"command": "notify-send saved"}],
+           "trigger": "immediate"}
+        ]
+      }
+    },
+    "none": {}
+  },
+  "contexts": {
+    "code": [{"name": "Python", "title": ".py|Python", "profile": {"Run": {"command": "make run"}}}]
+  }
+}
+```
+
+- A **group** is a function with `items`: functions chosen from a list, one level deep. A group has no actions or command of its own. Confirming a group opens its list; turning moves the highlight (one step per threshold), and the entry before the first item leads back to the dial. Confirming an item uses it like a function (a command-only item runs and the list stays open); confirming again returns to the list.
+- A **macro** is an action with `steps` instead of `key`/`command`: each step is exactly one of `key` (a chord tap, or relative events with `value`), `command`, or `wait` (seconds, at most 60). The steps run in order on the action thread.
+- `modifier` may list alternatives; the action applies while any of them is held.
+- **Contexts** replace an application rule's profile while the window title contains any of the `|`-separated parts of `title` (plain text, case-insensitive, at most 200 characters; the first 500 characters of the title are searched). The first matching context wins; `contexts` keys must name rules in `app_shortcuts`.
 
 The portable picker uses `dialpad_events.json`, generated from Linux UAPI `input-event-codes.h` without loading a native library:
 

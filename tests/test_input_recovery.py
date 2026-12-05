@@ -23,6 +23,7 @@ FUNCTIONS = {
     "synchronize_touchpad", "listen_touchpad_events", "process_touch_frame", "finish_gesture",
     "dial_claims", "claimed_geometry", "owns_contact", "update_touchpad_owner", "stop_passthrough",
     "center_action", "rotation_action", "gesture_feedback", "gesture_modifiers",
+    "active_function", "group_feedback", "highlight_group_entry", "choose_group_entry",
     "listen_keyboard_events",
 }
 TREE = ast.parse(SOURCE.read_text(encoding="utf-8"), filename=str(SOURCE))

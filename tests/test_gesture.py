@@ -20,6 +20,7 @@ DRIVER = compile(ast.Module(body=[
     if isinstance(node, ast.FunctionDef) and node.name in {
         "process_touch_frame", "finish_gesture", "center_action", "rotation_action",
         "gesture_feedback", "gesture_modifiers", "dial_claims", "claimed_geometry",
+        "active_function", "group_feedback", "highlight_group_entry", "choose_group_entry",
     }], type_ignores=[]), str(SOURCE), "exec")
 
 CX, CY, RADIUS = 586, 573, 459.5

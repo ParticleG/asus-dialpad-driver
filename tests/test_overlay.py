@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shlex
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -34,6 +35,7 @@ class OverlayTests(unittest.TestCase):
             "publish_runtime_snapshot", "request_ring_metadata", "request_action_metadata",
             "gesture_modifiers", "gesture_feedback", "center_action", "rotation_action",
             "finish_gesture", "process_touch_frame", "dial_claims", "claimed_geometry",
+            "active_function", "group_feedback", "highlight_group_entry", "choose_group_entry",
         }
         tree = ast.parse(driver_path.read_text(encoding="utf-8"), filename=str(driver_path))
         cls.driver_code = compile(ast.Module(
@@ -95,11 +97,16 @@ class OverlayTests(unittest.TestCase):
                                    awaiting_release=False, position=mock.Mock(return_value=(60, 60)))
         # One finger that touched down on the ring and is followed while it moves.
         contacts.touches = lambda: {1: (*contacts.position(), None, (60, 60))}
+        # Nothing is queued on the action thread: values are read at once.
+        drained = threading.Event()
+        drained.set()
         runtime = SimpleNamespace(
             current=snapshot, gesture=GestureState(), contacts=contacts,
             request_metadata=queue_metadata, invalidate_metadata=pending.clear,
+            actions=SimpleNamespace(barrier=lambda: drained),
         )
         namespace = {
+            "METADATA_WAIT": 0,
             "runtime": runtime, "socket_enabled": True, "dialpad": True,
             "pressed_keys": frozenset(), "multi_app_mode_icons": [None] * 4,
             "default_treshold": 60, "socket_send_progress_above_treshold": 30,
