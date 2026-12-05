@@ -780,7 +780,28 @@
       "use_failed": "Cannot change the configuration",
       "used": "The overlay now uses {name}.",
       "delete_current": "The skin in use cannot be deleted; use another one first.",
-      "delete_body": "Delete the skin {name}?"
+      "delete_body": "Delete the skin {name}?",
+      "background_group": "Background picture",
+      "background_picture": "Picture",
+      "background_choose": "Choose…",
+      "background_remove": "Remove",
+      "background_opacity": "Picture opacity",
+      "background_none": "None",
+      "background_title": "Background picture",
+      "background_filter": "Pictures (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.svg)",
+      "background_failed": "Cannot read the picture",
+      "outline_group": "Custom outline",
+      "outline_note": "Drag the blue points in the preview towards or away from the centre; they snap to the rings and stay inside the dashed square. Start from a preset and change it.",
+      "outline_presets": {
+        "circle": "Circle",
+        "square": "Square",
+        "hexagon": "Hexagon",
+        "star": "Star",
+        "flower": "Flower"
+      },
+      "outline_points": "Points",
+      "outline_smooth": "Smooth curves",
+      "outline_mirror": "Mirror left and right"
     },
     "wizard": {
       "title": "DialPad setup",

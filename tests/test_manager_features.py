@@ -13,6 +13,8 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QColor, QImage
     from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox
 except ImportError as exc:
     raise unittest.SkipTest("The optional manager requires PySide6") from exc
@@ -257,16 +259,21 @@ class ManagerFeatureTests(QtCase):
 
 
 class FakeAdapter:
-    def __init__(self, status=None, suggestion=None):
+    def __init__(self, status=None, suggestion=None, documents=None):
         self.calls = []
         self.status = status
         self.suggestion = suggestion
+        self.documents = documents or {}
 
     def update_config(self, config_dir, patch):
         self.calls.append(("update_config", patch))
 
-    def activate_layout(self, config_dir, identifier, install_dir=None):
-        self.calls.append(("activate_layout", identifier))
+    def load_layout(self, identifier, config_dir, install_dir=None):
+        return types.SimpleNamespace(layout=types.SimpleNamespace(document=self.documents[identifier]),
+                                     revision="rev-" + identifier)
+
+    def activate_layout(self, config_dir, identifier, install_dir=None, *, expected_revision=None):
+        self.calls.append(("activate_layout", identifier, expected_revision))
 
     def read_layout_suggestion(self, install_dir):
         return self.suggestion
@@ -310,16 +317,69 @@ class DriverDialogTests(QtCase):
                                                             "overlay_scale": 1.5})])
         self.assertEqual(dialog.canvas.skin["menu"], "segments")
 
-    def test_setup_wizard_requests_the_suggested_layout_and_appearance(self):
+    def test_custom_outline_and_background_picture_are_edited_and_saved(self):
+        dialog = self.dispose(SkinEditorDialog(self.config, FakeAdapter(), self.configuration))
+        dialog.duplicate()
+        skin_id = dialog.skin_id()
+        self.assertTrue(dialog.outline_group.isHidden())
+        dialog.shape.setCurrentIndex(dialog.shape.findData("custom"))
+        self.assertFalse(dialog.outline_group.isHidden())
+        self.assertTrue(dialog.canvas.editing)
+        self.assertEqual(dialog.outline["points"], [1.0, 1.41] * 4)
+        cx, cy, radius = dialog.canvas.frame()
+        dialog.canvas.drag_to(1, QPointF(cx + radius * 0.6, cy - radius * 0.6))
+        self.assertEqual(dialog.outline["points"][1], 0.85)
+        self.assertEqual(dialog.outline["points"][7], 0.85, "mirrored")
+        dialog.point_count.setValue(6)
+        self.assertEqual(len(dialog.outline["points"]), 6)
+        picture = self.config / "Photo One.jpg"
+        image = QImage(1600, 1000, QImage.Format.Format_RGB32)
+        image.fill(QColor("#336699"))
+        self.assertTrue(image.save(str(picture)))
+        self.assertTrue(dialog.set_picture(picture))
+        dialog.opacity.setValue(0.4)
+        unused = dialog.background["image"]
+        self.assertTrue(dialog.set_picture(picture))
+        dialog.save()
+        saved = load_skins(self.config)[skin_id]
+        self.assertEqual(saved["shape"], "custom")
+        self.assertEqual(len(saved["outline"]["points"]), 6)
+        self.assertEqual(saved["background"], {"image": "photo-one-2.png", "opacity": 0.4})
+        stored = QImage(str(self.config / "skins" / "photo-one-2.png"))
+        self.assertEqual((stored.width(), stored.height()), (1152, 720))
+        self.assertEqual(dialog.canvas.skin["shape"], "custom")
+        self.assertTrue(dialog.canvas.skin["background"]["path"].endswith("photo-one-2.png"))
+        dialog.reject()
+        self.assertEqual(unused, "photo-one.png")
+        self.assertEqual(sorted(path.name for path in (self.config / "skins").glob("*.png")), ["photo-one-2.png"])
+
+    def test_unreadable_pictures_are_reported(self):
+        dialog = self.dispose(SkinEditorDialog(self.config, FakeAdapter(), self.configuration))
+        dialog.duplicate()
+        broken = self.config / "broken.png"
+        broken.write_bytes(b"not a picture")
+        with mock.patch.object(QMessageBox, "warning") as warning:
+            self.assertFalse(dialog.set_picture(broken))
+        warning.assert_called_once()
+        self.assertIsNone(dialog.background)
+
+    def test_setup_wizard_shows_layout_commands_before_requesting_it(self):
         for name in ("first", "second"):
             save_layout(self.config / "layouts" / f"{name}.json", normalize_document(document()))
         sources = discover_layouts(self.config, self.config)
-        adapter = FakeAdapter(suggestion="second")
+        commands = document()
+        commands["app_shortcuts"]["none"]["Volume"] = {"command": "pactl set-sink-mute @DEFAULT_SINK@ toggle"}
+        adapter = FakeAdapter(suggestion="second", documents={"second": commands})
         wizard = self.dispose(SetupWizard(self.config, self.config, adapter, sources, self.configuration))
         self.assertEqual(wizard.selected_layout(), "second")
         wizard.skin.setCurrentIndex(wizard.skin.findData("frost"))
-        wizard.apply()
-        self.assertEqual(adapter.calls, [("activate_layout", "second"), ("update_config", {
+        with mock.patch.object(QMessageBox, "exec", return_value=QMessageBox.StandardButton.Cancel) as shown:
+            wizard.accept()
+        shown.assert_called_once()
+        self.assertEqual(adapter.calls, [])
+        with mock.patch.object(QMessageBox, "exec", return_value=QMessageBox.StandardButton.Yes):
+            wizard.accept()
+        self.assertEqual(adapter.calls, [("activate_layout", "second", "rev-second"), ("update_config", {
             "skin": "frost", "overlay_position": "top", "overlay_scale": 1.5})])
 
     def test_calibration_dialog_starts_shows_progress_and_saves_the_result(self):

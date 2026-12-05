@@ -780,7 +780,28 @@
       "use_failed": "無法修改設定",
       "used": "浮動視窗現在使用 {name}。",
       "delete_current": "無法刪除使用中的外觀主題；請先改用其他主題。",
-      "delete_body": "刪除外觀主題 {name}？"
+      "delete_body": "刪除外觀主題 {name}？",
+      "background_group": "背景圖片",
+      "background_picture": "圖片",
+      "background_choose": "選擇…",
+      "background_remove": "移除",
+      "background_opacity": "圖片不透明度",
+      "background_none": "無",
+      "background_title": "背景圖片",
+      "background_filter": "圖片 (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.svg)",
+      "background_failed": "無法讀取圖片",
+      "outline_group": "自訂輪廓",
+      "outline_note": "在預覽中把藍色點往中心拖近或拖遠；點會吸附到圓環上，並保持在虛線方框內。可從預設開始再調整。",
+      "outline_presets": {
+        "circle": "圓形",
+        "square": "方形",
+        "hexagon": "六邊形",
+        "star": "星形",
+        "flower": "花形"
+      },
+      "outline_points": "點數",
+      "outline_smooth": "平滑曲線",
+      "outline_mirror": "左右鏡像"
     },
     "wizard": {
       "title": "DialPad 設定",

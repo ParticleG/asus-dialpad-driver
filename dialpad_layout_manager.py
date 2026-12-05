@@ -33,7 +33,7 @@ from dialpad_help import add_help_toolbar, attach_help, help_button, with_help
 from dialpad_i18n import initialize_i18n, tr
 from dialpad_manager_dialogs import (
     AiImportDialog, AppPickerDialog, CalibrationDialog, ContextDialog, SetupWizard,
-    SkinEditorDialog, function_library_dialog, pack_dialog, preset_text,
+    SkinEditorDialog, confirm_commands, function_library_dialog, pack_dialog, preset_text,
 )
 from dialpad_presets import (
     installed_applications, library_function, pack_profile, required_schema_version, shell_commands,
@@ -1773,17 +1773,6 @@ class LayoutManagerWindow(QMainWindow):
             return True
         return bool(self.runtime_status and any((self.runtime_status.get(key) or {}).get("identifier") == identifier for key in ("requested", "applied")))
 
-    def _confirm_commands(self, layout):
-        fields = shell_commands(layout.document)
-        if not fields:
-            return True
-        box = QMessageBox(QMessageBox.Icon.Warning, tr("manager.trust.confirm_title"),
-                          tr("manager.trust.confirm_body"),
-                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, self)
-        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
-        box.setDetailedText("\n\n".join(f"{path}\n{command}" for path, command in fields))
-        return box.exec() == QMessageBox.StandardButton.Yes
-
     def activate_current(self):
         if not self.source or not self.draft or self.draft.dirty or self.pending_removal:
             return
@@ -1797,7 +1786,7 @@ class LayoutManagerWindow(QMainWindow):
         except (OSError, ValueError) as exc:
             self._conflict_dialog(exc)
             return
-        if not self._confirm_commands(layout):
+        if not confirm_commands(self, layout.document):
             return
         try:
             loaded = self._linux_adapter().activate_layout(self.config_dir, self.source.identifier, self.install_dir,
@@ -1874,7 +1863,7 @@ class LayoutManagerWindow(QMainWindow):
         identifier, path = destination
         layout = normalize_document(self.draft.document)
         active = self._source_is_referenced(original.identifier)
-        if active and not self._confirm_commands(layout):
+        if active and not confirm_commands(self, layout.document):
             return
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1908,7 +1897,7 @@ class LayoutManagerWindow(QMainWindow):
                 return
             try:
                 loaded = self._linux_adapter().load_layout(identifier, self.config_dir, self.install_dir)
-                if not self._confirm_commands(loaded.layout):
+                if not confirm_commands(self, loaded.layout.document):
                     return
                 if QMessageBox.question(self, tr("manager.operations.delete.confirm_title"), tr("manager.operations.delete.confirm_body", name=repr(original.identifier), replacement=repr(identifier), revision=loaded.revision[:12])) != QMessageBox.StandardButton.Yes:
                     return

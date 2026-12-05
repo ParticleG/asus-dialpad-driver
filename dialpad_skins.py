@@ -169,6 +169,31 @@ def mirror_index(index: int, count: int) -> int:
     return (count - index) % count
 
 
+# Distances snap to this fraction of the radius while a handle is dragged.
+OUTLINE_SNAP = 0.05
+# Starting shapes of the outline editor: (id, points clockwise from the top, smooth).
+OUTLINE_PRESETS = (
+    ("circle", [1.0] * 12, True),
+    ("square", [1.0, 1.41] * 4, False),
+    ("hexagon", [1.0] * 6, False),
+    ("star", [1.0, 0.62] * 5, False),
+    ("flower", [1.0, 0.84] * 6, True),
+)
+
+
+def drag_outline(points: list[float], index: int, fraction: float, mirror: bool = True) -> list[float]:
+    """The outline after moving one point along its spoke to ``fraction`` of the
+    radius: snapped, kept inside its limits, and mirrored when asked."""
+    count = len(points)
+    fraction = round(fraction / OUTLINE_SNAP) * OUTLINE_SNAP
+    fraction = round(max(OUTLINE_RADIUS_MIN, min(outline_limit(index, count), fraction)), 2)
+    result = list(points)
+    result[index] = fraction
+    if mirror:
+        result[mirror_index(index, count)] = fraction
+    return result
+
+
 def resolve_outline(outline) -> dict | None:
     """{"points": [radius fractions clockwise from the top], "smooth": bool} or None."""
     if not isinstance(outline, dict) or not isinstance(outline.get("points"), list):
@@ -308,3 +333,18 @@ def delete_user_skin(config_dir, skin_id: str) -> None:
     path = skins_dir(config_dir) / f"{skin_id}.json"
     if path.exists():
         path.unlink()
+
+
+def delete_unused_picture(config_dir, image: str) -> bool:
+    """Delete a background PNG of the skins folder unless a user skin uses it."""
+    if not isinstance(image, str) or not IMAGE_NAME.match(image):
+        return False
+    for skin in user_skins(config_dir).values():
+        background = skin.get("background")
+        if isinstance(background, dict) and background.get("image") == image:
+            return False
+    path = skins_dir(config_dir) / image
+    if not path.is_file():
+        return False
+    path.unlink()
+    return True

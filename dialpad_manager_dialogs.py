@@ -9,15 +9,16 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+import math
 from pathlib import Path
 import re
 
-from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QGuiApplication, QIcon
+from PySide6.QtCore import QPointF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QImageReader, QPainter, QPen
 from PySide6.QtWidgets import (
-    QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+    QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
     QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QVBoxLayout,
+    QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QSplitter, QVBoxLayout,
     QWizard, QWizardPage,
 )
 
@@ -25,19 +26,56 @@ from dialpad_i18n import overlay_labels, tr
 from dialpad_icons import icon_for_title
 from dialpad_layout import normalize_document
 from dialpad_layout_editor import button
-from dialpad_overlay import OverlayCanvas
+from dialpad_overlay import BOX_HEIGHT, BOX_WIDTH, DIAL_SCALE, OverlayCanvas
+from dialpad_painter import OUTER_R
 from dialpad_presets import (
     ai_prompt, extract_json, library_entries, library_function,
     pack_entries, pack_profile, required_schema_version, shell_commands,
 )
 from dialpad_skins import (
-    COLOR_KEYS, DIAL_SHAPES, DIR_KEY, MENU_STYLES, TILE_SHAPES, TILE_SIZE_MAX, TILE_SIZE_MIN,
-    color_to_hex, is_builtin, load_skins, new_skin_id, resolve_skin, save_user_skin, skin_name,
+    COLOR_KEYS, DIAL_SHAPES, DIR_KEY, MENU_STYLES, OUTLINE_BOX, OUTLINE_POINTS_MAX, OUTLINE_POINTS_MIN,
+    OUTLINE_PRESETS, OUTLINE_RADIUS_MIN, TILE_SHAPES, TILE_SIZE_MAX, TILE_SIZE_MIN, color_to_hex,
+    delete_unused_picture, delete_user_skin, drag_outline, is_builtin, load_skins, new_skin_id,
+    outline_limit, resample_outline, resolve_skin, save_user_skin, skin_name, skins_dir,
     without_private_keys,
 )
 
 OVERLAY_POSITIONS = ("center", "top", "bottom")
 SAMPLE_TITLES = ("Volume", "Scroll", "Zoom", "Tabs", "Undo / Redo")
+# Imported background pictures are scaled so their shorter side is at most this.
+BACKGROUND_SIZE = 720
+
+
+def confirm_commands(parent, document):
+    """The trust gate before a layout is activated: list every shell command, default Cancel."""
+    fields = shell_commands(document)
+    if not fields:
+        return True
+    box = QMessageBox(QMessageBox.Icon.Warning, tr("manager.trust.confirm_title"), tr("manager.trust.confirm_body"),
+                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, parent)
+    box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+    box.setDetailedText("\n\n".join(f"{path}\n{command}" for path, command in fields))
+    return box.exec() == QMessageBox.StandardButton.Yes
+
+
+def import_background(config_dir, path):
+    """Store a picture of any readable format as a PNG in the skins folder; returns its name."""
+    reader = QImageReader(str(path))
+    reader.setAutoTransform(True)
+    image = reader.read()
+    if image.isNull():
+        raise ValueError(reader.errorString())
+    shorter = min(image.width(), image.height())
+    if shorter > BACKGROUND_SIZE:
+        image = image.scaled(round(image.width() * BACKGROUND_SIZE / shorter),
+                             round(image.height() * BACKGROUND_SIZE / shorter),
+                             Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    directory = skins_dir(config_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    stem = new_skin_id(Path(path).stem, {item.stem for item in directory.glob("*.png")})
+    if not image.save(str(directory / f"{stem}.png"), "PNG"):
+        raise OSError(f"Cannot write {directory / f'{stem}.png'}")
+    return f"{stem}.png"
 
 
 def preset_text(key, default):
@@ -340,24 +378,119 @@ def preview_canvas(parent):
     return canvas
 
 
+class OutlineCanvas(OverlayCanvas):
+    """The skin preview; while ``editing``, its custom outline's points are handles.
+
+    Points sit at equal angles clockwise from the top and move only along
+    their spokes (``drag_outline``), so every shape stays around the centre.
+    """
+
+    outlineChanged = Signal(list)
+    HANDLE_R = 6
+    GRAB_DISTANCE = 14
+
+    def __init__(self, parent=None):
+        super().__init__(parent, background=QColor("#30343b"))
+        self.labels = overlay_labels()
+        self.set_feedback(sample_feedback())
+        self.points = []
+        self.editing = False
+        self.mirror = True
+        self._dragging = None
+
+    def frame(self):
+        """Centre and full outline radius of the dial in widget pixels."""
+        return BOX_WIDTH / 2, BOX_HEIGHT / 2, OUTER_R * DIAL_SCALE
+
+    def spoke(self, index):
+        """Unit direction of a point's spoke, clockwise from the top."""
+        angle = index / len(self.points) * 2 * math.pi - math.pi / 2
+        return math.cos(angle), math.sin(angle)
+
+    def handle(self, index):
+        cx, cy, radius = self.frame()
+        dx, dy = self.spoke(index)
+        return QPointF(cx + radius * self.points[index] * dx, cy + radius * self.points[index] * dy)
+
+    def nearest(self, position):
+        best, best_distance = None, self.GRAB_DISTANCE
+        for index in range(len(self.points)):
+            distance = (self.handle(index) - position).manhattanLength()
+            if distance <= best_distance:
+                best, best_distance = index, distance
+        return best
+
+    def drag_to(self, index, position):
+        """Move one handle to the projection of ``position`` on its spoke."""
+        cx, cy, radius = self.frame()
+        dx, dy = self.spoke(index)
+        along = (position.x() - cx) * dx + (position.y() - cy) * dy
+        points = drag_outline(self.points, index, along / radius, self.mirror)
+        if points != self.points:
+            self.points = points
+            self.outlineChanged.emit(list(points))
+            self.update()
+
+    def mousePressEvent(self, event):
+        self._dragging = self.nearest(event.position()) if self.editing else None
+
+    def mouseMoveEvent(self, event):
+        if self._dragging is not None:
+            self.drag_to(self._dragging, event.position())
+
+    def mouseReleaseEvent(self, event):
+        self._dragging = None
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.editing or not self.points:
+            return
+        cx, cy, radius = self.frame()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(128, 166, 255, 90), 1))
+        ring = OUTLINE_RADIUS_MIN
+        while ring <= 1.0001:
+            painter.drawEllipse(QPointF(cx, cy), radius * ring, radius * ring)
+            ring += 0.1
+        count = len(self.points)
+        for index in range(count):
+            dx, dy = self.spoke(index)
+            inner, reach = radius * OUTLINE_RADIUS_MIN, radius * outline_limit(index, count)
+            painter.drawLine(QPointF(cx + dx * inner, cy + dy * inner), QPointF(cx + dx * reach, cy + dy * reach))
+        dashed = QPen(QColor(128, 166, 255, 90), 1, Qt.PenStyle.DashLine)
+        painter.setPen(dashed)
+        box = radius * OUTLINE_BOX
+        painter.drawRect(int(cx - box), int(cy - box), int(2 * box), int(2 * box))
+        painter.setPen(QPen(QColor("white"), 2))
+        painter.setBrush(QColor(54, 133, 227))
+        for index in range(count):
+            size = self.HANDLE_R + (2 if index == self._dragging else 0)
+            painter.drawEllipse(self.handle(index), size, size)
+        painter.end()
+
+
 class SkinEditorDialog(QDialog):
     """Edit user skins, preview them, and choose the overlay's skin, position and scale.
 
     Built-in skins are read-only: duplicate one to change it. Saving writes
-    ``<config>/skins/<id>.json``; "Use" patches ``dialpad_dev`` through the
-    adapter, and the driver reloads both by itself.
+    ``<config>/skins/<id>.json`` (and imported pictures next to it); "Use"
+    patches ``dialpad_dev`` through the adapter, and the driver reloads both.
     """
 
     def __init__(self, config_dir, adapter, configuration, parent=None):
         super().__init__(parent)
         self.setObjectName("skinEditor")
         self.setWindowTitle(tr("manager.skins.title"))
-        self.resize(980, 700)
+        self.resize(1100, 760)
         self.config_dir = Path(config_dir)
         self.adapter = adapter
         self.skins = load_skins(self.config_dir)
         self.current = configuration.get("main", "skin", fallback="").strip()
         self.edited = None
+        self.outline = None
+        self.background = None
+        self.created_pictures = []
         self._loading = False
         layout = QHBoxLayout(self)
         left = QVBoxLayout()
@@ -398,6 +531,27 @@ class SkinEditorDialog(QDialog):
         self.shadow.valueChanged.connect(self._changed)
         form.addRow(tr("manager.skins.shadow"), self.shadow)
         middle.addLayout(form)
+        self.background_group = QGroupBox(tr("manager.skins.background_group"), self)
+        background_form = QFormLayout(self.background_group)
+        picture_row = QHBoxLayout()
+        self.picture = QLabel(self)
+        self.picture.setObjectName("backgroundPicture")
+        picture_row.addWidget(self.picture, 1)
+        self.choose_picture_button = button(tr("manager.skins.background_choose"), "chooseBackground",
+                                            self.choose_picture, self)
+        self.remove_picture_button = button(tr("manager.skins.background_remove"), "removeBackground",
+                                            self.remove_picture, self)
+        picture_row.addWidget(self.choose_picture_button)
+        picture_row.addWidget(self.remove_picture_button)
+        background_form.addRow(tr("manager.skins.background_picture"), picture_row)
+        self.opacity = QDoubleSpinBox(self)
+        self.opacity.setObjectName("backgroundOpacity")
+        self.opacity.setRange(0.05, 1)
+        self.opacity.setSingleStep(0.05)
+        self.opacity.setValue(0.6)
+        self.opacity.valueChanged.connect(self._opacity_changed)
+        background_form.addRow(tr("manager.skins.background_opacity"), self.opacity)
+        middle.addWidget(self.background_group)
         colors = QGroupBox(tr("manager.skins.colors"), self)
         grid = QGridLayout(colors)
         self.color_buttons = {}
@@ -412,8 +566,40 @@ class SkinEditorDialog(QDialog):
         middle.addStretch()
         layout.addLayout(middle, 2)
         right = QVBoxLayout()
-        self.canvas = preview_canvas(self)
+        self.canvas = OutlineCanvas(self)
+        self.canvas.setObjectName("skinPreview")
+        self.canvas.outlineChanged.connect(self._outline_dragged)
         right.addWidget(self.canvas, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.outline_group = QGroupBox(tr("manager.skins.outline_group"), self)
+        outline_layout = QVBoxLayout(self.outline_group)
+        outline_note = QLabel(tr("manager.skins.outline_note"), self)
+        outline_note.setWordWrap(True)
+        outline_layout.addWidget(outline_note)
+        presets = QHBoxLayout()
+        for preset, points, smooth in OUTLINE_PRESETS:
+            presets.addWidget(button(tr(f"manager.skins.outline_presets.{preset}"), "outlinePreset_" + preset,
+                                     lambda _checked=False, points=points, smooth=smooth:
+                                     self.use_outline({"points": list(points), "smooth": smooth}), self))
+        outline_layout.addLayout(presets)
+        options = QHBoxLayout()
+        options.addWidget(QLabel(tr("manager.skins.outline_points"), self))
+        self.point_count = QSpinBox(self)
+        self.point_count.setObjectName("outlinePoints")
+        self.point_count.setRange(OUTLINE_POINTS_MIN, OUTLINE_POINTS_MAX)
+        self.point_count.valueChanged.connect(self._point_count_changed)
+        options.addWidget(self.point_count)
+        self.smooth = QCheckBox(tr("manager.skins.outline_smooth"), self)
+        self.smooth.setObjectName("outlineSmooth")
+        self.smooth.toggled.connect(self._smooth_changed)
+        options.addWidget(self.smooth)
+        self.mirror = QCheckBox(tr("manager.skins.outline_mirror"), self)
+        self.mirror.setObjectName("outlineMirror")
+        self.mirror.setChecked(True)
+        self.mirror.toggled.connect(lambda checked: setattr(self.canvas, "mirror", checked))
+        options.addWidget(self.mirror)
+        options.addStretch()
+        outline_layout.addLayout(options)
+        right.addWidget(self.outline_group)
         overlay = QGroupBox(tr("manager.skins.overlay_group"), self)
         overlay_form = QFormLayout(overlay)
         self.position = QComboBox(self)
@@ -478,30 +664,40 @@ class SkinEditorDialog(QDialog):
         item = self.list.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
+    def editable(self):
+        return self.skin_id() is not None and not is_builtin(self.skin_id())
+
     def _selected(self, *unused):
         if self._loading or self.skin_id() is None:
             return
         skin_id = self.skin_id()
         resolved = resolve_skin(self.skins, skin_id)
         self.edited = {**without_private_keys(self.skins[skin_id])}
+        self.outline = resolved["outline"]
+        background = self.edited.get("background")
+        self.background = dict(background) if isinstance(background, dict) else None
         self._loading = True
         self.name.setText(skin_name(self.skins, skin_id))
-        for widget, key in ((self.menu, "menu"), (self.shape, "shape"), (self.tile, "tile")):
+        for widget, key in ((self.menu, "menu"), (self.tile, "tile")):
             widget.setCurrentIndex(max(0, widget.findData(resolved[key])))
+        shape = self.edited.get("shape") if self.edited.get("shape") in DIAL_SHAPES else resolved["shape"]
+        self.shape.setCurrentIndex(max(0, self.shape.findData(shape)))
         self.tile_size.setValue(resolved["tileSize"])
         self.shadow.setValue(resolved["palette"]["shadow"])
+        if self.background:
+            self.opacity.setValue(float(self.background.get("opacity", 1)))
         self.colors = {"accent": resolved["accent"],
                        **{key: resolved["palette"][key] for key in COLOR_KEYS}}
         self._loading = False
-        editable = not is_builtin(skin_id)
+        editable = self.editable()
         for widget in (self.name, self.menu, self.shape, self.tile, self.tile_size, self.shadow,
-                       *self.color_buttons.values()):
+                       self.background_group, self.outline_group, *self.color_buttons.values()):
             widget.setEnabled(editable)
         self.readonly_note.setVisible(not editable)
         self.delete_button.setEnabled(editable)
         self.save_button.setEnabled(editable)
         self._show_colors()
-        self._preview()
+        self._changed()
 
     def _show_colors(self):
         for key, widget in self.color_buttons.items():
@@ -522,18 +718,81 @@ class SkinEditorDialog(QDialog):
             "palette": {**{key: color_to_hex(self.colors[key]) for key in COLOR_KEYS},
                         "shadow": round(self.shadow.value(), 3)},
         })
+        if self.outline:
+            skin["outline"] = {"points": list(self.outline["points"]), "smooth": self.outline["smooth"]}
+        if self.background:
+            skin["background"] = dict(self.background)
+        else:
+            skin.pop("background", None)
         return skin
 
     def _changed(self, *unused):
-        if not self._loading:
-            self._preview()
-
-    def _preview(self):
-        if self.skin_id() is None:
+        if self._loading or self.skin_id() is None:
             return
-        directory = {DIR_KEY: self.skins[self.skin_id()][DIR_KEY]} if DIR_KEY in self.skins[self.skin_id()] else {}
-        self.canvas.skin = resolve_skin({**self.skins, "__preview": {**self.skin_data(), **directory}}, "__preview")
+        custom = self.shape.currentData() == "custom"
+        if custom and not self.outline:
+            _preset, points, smooth = OUTLINE_PRESETS[1]
+            self.outline = {"points": list(points), "smooth": smooth}
+        self.outline_group.setVisible(custom)
+        bubbles = self.menu.currentData() == "bubbles"
+        self.tile.setEnabled(self.editable() and bubbles)
+        self.tile_size.setEnabled(self.editable() and bubbles)
+        self.picture.setText(self.background["image"] if self.background else tr("manager.skins.background_none"))
+        self.remove_picture_button.setEnabled(bool(self.background))
+        self.opacity.setEnabled(bool(self.background))
+        if self.outline:
+            self._loading = True
+            self.point_count.setValue(len(self.outline["points"]))
+            self.smooth.setChecked(self.outline["smooth"])
+            self._loading = False
+            self.canvas.points = list(self.outline["points"])
+        self.canvas.editing = custom and self.editable()
+        skin = {**self.skin_data(), DIR_KEY: str(skins_dir(self.config_dir))}
+        self.canvas.skin = resolve_skin({**self.skins, "__preview": skin}, "__preview")
         self.canvas.update()
+
+    def use_outline(self, outline):
+        self.outline = outline
+        self._changed()
+
+    def _outline_dragged(self, points):
+        self.use_outline({"points": points, "smooth": self.smooth.isChecked()})
+
+    def _point_count_changed(self, count):
+        if not self._loading and self.outline and count != len(self.outline["points"]):
+            self.use_outline({"points": resample_outline(self.outline["points"], count),
+                              "smooth": self.outline["smooth"]})
+
+    def _smooth_changed(self, smooth):
+        if not self._loading and self.outline:
+            self.use_outline({"points": self.outline["points"], "smooth": smooth})
+
+    def _opacity_changed(self, value):
+        if not self._loading and self.background:
+            self.background["opacity"] = round(value, 2)
+            self._changed()
+
+    def set_picture(self, path):
+        """Import a picture as the edited skin's background."""
+        try:
+            image = import_background(self.config_dir, path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, tr("manager.skins.background_failed"), str(exc))
+            return False
+        self.created_pictures.append(image)
+        self.background = {"image": image, "opacity": round(self.opacity.value(), 2)}
+        self._changed()
+        return True
+
+    def choose_picture(self):
+        path, _filter = QFileDialog.getOpenFileName(self, tr("manager.skins.background_title"), "",
+                                                    tr("manager.skins.background_filter"))
+        if path:
+            self.set_picture(path)
+
+    def remove_picture(self):
+        self.background = None
+        self._changed()
 
     def pick_color(self, key):
         red, green, blue, alpha = self.colors[key]
@@ -543,7 +802,7 @@ class SkinEditorDialog(QDialog):
         if chosen.isValid():
             self.colors[key] = (chosen.redF(), chosen.greenF(), chosen.blueF(), chosen.alphaF())
             self._show_colors()
-            self._preview()
+            self._changed()
 
     def duplicate(self):
         source = self.skin_id()
@@ -559,6 +818,8 @@ class SkinEditorDialog(QDialog):
                                  "shadow": resolved["palette"]["shadow"]},
                      "menu": resolved["menu"], "shape": resolved["shape"], "tile": resolved["tile"],
                      "tileSize": resolved["tileSize"]})
+        if resolved["outline"]:
+            skin["outline"] = resolved["outline"]
         if not self._write(skin_id, skin):
             return
         self._fill(skin_id)
@@ -574,18 +835,20 @@ class SkinEditorDialog(QDialog):
         return True
 
     def save(self):
-        skin_id = self.skin_id()
-        if skin_id is None or is_builtin(skin_id):
+        if not self.editable():
             return False
-        if self._write(skin_id, self.skin_data()):
-            self._fill(skin_id)
-            return True
-        return False
+        skin_id = self.skin_id()
+        previous = (self.skins[skin_id].get("background") or {}).get("image")
+        if not self._write(skin_id, self.skin_data()):
+            return False
+        delete_unused_picture(self.config_dir, previous)
+        self._fill(skin_id)
+        return True
 
     def delete(self):
-        skin_id = self.skin_id()
-        if skin_id is None or is_builtin(skin_id):
+        if not self.editable():
             return
+        skin_id = self.skin_id()
         if skin_id == self.current:
             QMessageBox.warning(self, tr("manager.skins.delete"), tr("manager.skins.delete_current"))
             return
@@ -593,8 +856,10 @@ class SkinEditorDialog(QDialog):
                                 tr("manager.skins.delete_body", name=skin_name(self.skins, skin_id))
                                 ) != QMessageBox.StandardButton.Yes:
             return
+        picture = (self.skins[skin_id].get("background") or {}).get("image")
         try:
-            (self.config_dir / "skins" / f"{skin_id}.json").unlink()
+            delete_user_skin(self.config_dir, skin_id)
+            delete_unused_picture(self.config_dir, picture)
         except OSError as exc:
             QMessageBox.warning(self, tr("manager.skins.delete"), str(exc))
             return
@@ -617,6 +882,13 @@ class SkinEditorDialog(QDialog):
         self.current = skin_id
         self._fill(skin_id)
         self.status.setText(tr("manager.skins.used", name=skin_name(self.skins, skin_id)))
+
+    def done(self, result):
+        """Pictures imported in this session that no saved skin uses are removed."""
+        for picture in self.created_pictures:
+            delete_unused_picture(self.config_dir, picture)
+        self.created_pictures = []
+        super().done(result)
 
 
 class SetupWizard(QWizard):
@@ -721,19 +993,25 @@ class SetupWizard(QWizard):
         item = self.layouts.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
-    def apply(self):
+    def apply(self, expected_revision=None):
         """Request the chosen layout and write the appearance; raises on failure."""
         layout = self.selected_layout()
         if not layout:
             raise ValueError(tr("manager.wizard.no_layout"))
-        self.adapter.activate_layout(self.config_dir, layout, self.install_dir)
+        self.adapter.activate_layout(self.config_dir, layout, self.install_dir, expected_revision=expected_revision)
         self.adapter.update_config(self.config_dir, {
             "skin": self.skin.currentData(), "overlay_position": self.position.currentData(),
             "overlay_scale": round(self.scale.value(), 3)})
 
     def accept(self):
+        """Like the manager's activation: the layout's shell commands are shown first."""
         try:
-            self.apply()
+            if not self.selected_layout():
+                raise ValueError(tr("manager.wizard.no_layout"))
+            loaded = self.adapter.load_layout(self.selected_layout(), self.config_dir, self.install_dir)
+            if not confirm_commands(self, loaded.layout.document):
+                return
+            self.apply(loaded.revision)
         except (OSError, ValueError, RuntimeError) as exc:
             QMessageBox.warning(self, tr("manager.wizard.failed"), str(exc))
             return

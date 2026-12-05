@@ -4,8 +4,8 @@ import tempfile
 import unittest
 
 from dialpad_skins import (
-    DEFAULT_SKIN, FALLBACK_SKIN, load_skins, new_skin_id, parse_color, resolve_skin, save_user_skin,
-    skin_from_payload, skin_payload, skins_dir, delete_user_skin,
+    DEFAULT_SKIN, FALLBACK_SKIN, delete_unused_picture, drag_outline, load_skins, new_skin_id, parse_color,
+    resolve_skin, save_user_skin, skin_from_payload, skin_payload, skins_dir, delete_user_skin,
 )
 
 
@@ -69,6 +69,23 @@ class SkinTests(unittest.TestCase):
         delete_user_skin(self.config, "mine")
         self.assertFalse(path.exists())
         self.assertEqual(list(skins_dir(self.config).iterdir()), [], "no temporary file is left behind")
+
+    def test_dragging_an_outline_point_snaps_limits_and_mirrors(self):
+        square = [1.0, 1.41] * 4
+        self.assertEqual(drag_outline(square, 1, 0.83), [1.0, 0.85, 1.0, 1.41, 1.0, 1.41, 1.0, 0.85])
+        self.assertEqual(drag_outline(square, 1, 0.83, mirror=False)[7], 1.41)
+        self.assertEqual(drag_outline(square, 0, 0.1)[0], 0.5, "never closer than the minimum radius")
+        self.assertEqual(drag_outline(square, 0, 3)[0], 1.08, "the top point stays inside the square")
+        self.assertEqual(drag_outline(square, 1, 3)[1], 1.5, "a diagonal point reaches at most 1.5")
+
+    def test_only_unused_imported_pictures_are_deleted(self):
+        save_user_skin(self.config, "photo", {"background": {"image": "wood.png"}})
+        for name in ("wood.png", "spare.png"):
+            (skins_dir(self.config) / name).write_bytes(b"png")
+        self.assertFalse(delete_unused_picture(self.config, "wood.png"))
+        self.assertFalse(delete_unused_picture(self.config, "../photo.json"))
+        self.assertTrue(delete_unused_picture(self.config, "spare.png"))
+        self.assertEqual(sorted(path.name for path in skins_dir(self.config).iterdir()), ["photo.json", "wood.png"])
 
 
 if __name__ == "__main__":
