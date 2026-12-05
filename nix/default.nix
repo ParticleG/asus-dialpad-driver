@@ -38,6 +38,7 @@ python3Packages.buildPythonPackage {
     xkbcommon
     systemd-python
     python-periphery
+    pygobject3
   ] ++ lib.optionals x11Support [
     xlib
     xcffib
@@ -62,7 +63,7 @@ python3Packages.buildPythonPackage {
     data="$out/share/asus-dialpad-driver"
     mkdir -p "$data/layouts" "$out/bin"
     install -m755 dialpad.py "$data/dialpad.py"
-    install -m644 dialpad_layout.py dialpad_layout_linux.py dialpad_runtime.py \
+    install -m644 dialpad_layout.py dialpad_layout_linux.py dialpad_runtime.py dialpad_desktop.py \
       dialpad_events.json bundled-layouts.json "$data/"
     for layout in layouts/*.py layouts/*.json; do
       [ ! -f "$layout" ] || install -m644 "$layout" "$data/layouts/"

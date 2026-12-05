@@ -35,7 +35,8 @@
 - Open event-value help, rather than executable display-query help, when F1 is pressed in a numeric relative-event field.
 - Select tool-ring highlight sectors by stable function index even for duplicate or empty titles; match the reserved `none` rule only after binary and window-title rules fail.
 - Reject translated placeholders with incompatible format specifications or conversions, falling back to English; clean project-owned service and privileged artifacts from partial installs even when `dialpad.py` is missing.
-- Match the user service's Wayland socket to a Hyprland instance and poll its foreground window instead of relying on incomplete AT-SPI events or an inherited `HYPRLAND_INSTANCE_SIGNATURE`.
+- Ask the compositor for the focused window before AT-SPI: niri, Hyprland and sway are found from the service's Wayland display without inherited `NIRI_SOCKET`/`SWAYSOCK`/`HYPRLAND_INSTANCE_SIGNATURE`; Plasma 6 pushes activations through a KWin script. Programs replaced by an update still match their installed path.
+- Change touchpad send-events with the first method that works on the current desktop (gsettings only in GNOME); `synclient` no longer inverts the requested state and `xinput` runs once.
 - Keep upstream's dropped-event recovery semantics in the runtime owner: a contact that was down while frames were lost is ignored until it lifts, so an interrupted gesture cannot run its release action.
 - Remove the hidraw udev rule under the name the installer creates, and treat it as an owned artifact during partial-install removal.
 

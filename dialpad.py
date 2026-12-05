@@ -45,8 +45,12 @@ from dialpad_layout import resolve_layout, revision_bytes
 from dialpad_layout_linux import (
     load_layout, compile_layout, validate_device_geometry, read_config,
     update_config, requested_layout, save_recovery, load_recovery, StatusServer,
-    close_virtual_device, select_keyboard_device, uses_gnome_input_sources,
-    read_gnome_input_source, hyprland_instance_for_display,
+    close_virtual_device, select_keyboard_device, read_gnome_input_source,
+)
+from dialpad_desktop import (
+    ActiveWindow, DesktopBus, KWinScript, TouchpadSendEvents, binary_from_pid,
+    compositor_backends, kwin_script_path, plasma5_backend, send_events_methods,
+    uses_gnome_input_sources,
 )
 from dialpad_runtime import (
     CONTACT_KEYS, CandidateError, Geometry, PreparedLayout, RuntimeOwner,
@@ -88,7 +92,6 @@ try:
 except:
     pass
 
-QDBUS = shutil.which("qdbus") or shutil.which("qdbus6") or shutil.which("qdbus-qt6")
 
 # Logging setup
 logging.basicConfig(
@@ -110,16 +113,6 @@ xdg_session_type = os.environ.get('XDG_SESSION_TYPE')
 if not xdg_session_type:
     log.error("XDG session type is not set. Exiting.")
     sys.exit(1)
-
-hyprland_instance = None
-if xdg_session_type == "wayland" and os.environ.get("WAYLAND_DISPLAY") and shutil.which("hyprctl"):
-    try:
-        instances = subprocess.check_output(
-            ["hyprctl", "instances", "-j"], stderr=subprocess.DEVNULL
-        )
-        hyprland_instance = hyprland_instance_for_display(os.environ, json.loads(instances))
-    except (OSError, subprocess.CalledProcessError, ValueError, TypeError) as error:
-        log.debug("Hyprland instance detection failed: %s", error)
 
 # Setup display for X11
 display = None
@@ -606,234 +599,22 @@ def publish_runtime_snapshot(snapshot):
                         "title": None, "selected_index": None, "value": None})
         request_ring_metadata(snapshot)
 
-def get_active_window_gnome_wayland_title():
-    global gnome_failure_count, gnome_max_failure_count
+def x11_active_window():
+    root = display.screen().root
+    window_id = root.get_full_property(
+        display.intern_atom('_NET_ACTIVE_WINDOW'), Xlib.X.AnyPropertyType).value[0]
+    window = display.create_resource_object('window', window_id)
+    window_name = window.get_full_property(display.intern_atom('_NET_WM_NAME'), Xlib.X.AnyPropertyType)
+    pid_prop = window.get_full_property(display.intern_atom('_NET_WM_PID'), Xlib.X.AnyPropertyType)
+    return (binary_from_pid(pid_prop.value[0]) if pid_prop else None,
+            window_name.value.decode() if window_name else None)
 
-    if gnome_failure_count >= gnome_max_failure_count:
-        return None
 
-    try:
-        session_bus = dbus.SessionBus()
-        shell = session_bus.get_object('org.gnome.Shell', '/org/gnome/Shell')
-        active_window = shell.Get('org.gnome.Shell', 'focusWindow')
-        return active_window.get('title', None)
-    except Exception as e:
-        gnome_failure_count += 1
-        log.debug("GNOME window title fetch failed (%d/%d): %s", gnome_failure_count, gnome_max_failure_count, e)
-        return None
-
-def binary_from_pid(pid):
-    try:
-        return os.readlink(f"/proc/{pid}/exe")
-    except Exception:
-        return None
-    
-def get_active_window_info_x11():
-    try:
-        root = display.screen().root
-        window_id = root.get_full_property(
-            display.intern_atom('_NET_ACTIVE_WINDOW'),
-            Xlib.X.AnyPropertyType
-        ).value[0]
-
-        window = display.create_resource_object('window', window_id)
-
-        # title
-        window_name = window.get_full_property(
-            display.intern_atom('_NET_WM_NAME'),
-            Xlib.X.AnyPropertyType
-        )
-        title = window_name.value.decode() if window_name else None
-
-        # pid -> elf
-        pid_prop = window.get_full_property(
-            display.intern_atom('_NET_WM_PID'),
-            Xlib.X.AnyPropertyType
-        )
-        binary = binary_from_pid(pid_prop.value[0]) if pid_prop else None
-
-        return binary, title
-
-    except Exception as e:
-        log.debug("Error retrieving active window info (X11): %s", e)
-        return None, None
-
-gsettings_failure_count = 0
-gsettings_max_failure_count = 1
-
-qdbus_failure_count = 0
-qdbus_max_failure_count = 1
-
-if QDBUS is None:
-    qdbus_failure_count = qdbus_max_failure_count
-
-gnome_failure_count = 0
-gnome_max_failure_count = 1
-
-xinput_failure_count = 0
-xinput_max_failure_count = 1
-
-synclient_status_failure_count = 0
-synclient_status_max_failure_count = 1
-
-niri_failure_count = 0
-niri_max_failure_count = 1
-
-sway_failure_count = 0
-sway_max_failure_count = 1
-
-hyprland_failure_count = 0
-hyprland_max_failure_count = 1
-
-def get_active_window_info_kde_wayland():
-    global qdbus_failure_count, qdbus_max_failure_count
-
-    if qdbus_failure_count >= qdbus_max_failure_count:
-        return None, None
-
-    try:
-        win_id = subprocess.check_output([
-            QDBUS, 'org.kde.KWin', '/KWin', 'org.kde.KWin.activeWindow'
-        ]).decode().strip()
-
-        title = subprocess.check_output([
-            QDBUS, 'org.kde.KWin',
-            f'/org/kde/KWin/Window/{win_id}',
-            'org.kde.KWin.Window.caption'
-        ]).decode().strip()
-
-        pid = subprocess.check_output([
-            QDBUS, 'org.kde.KWin',
-            f'/org/kde/KWin/Window/{win_id}',
-            'org.kde.KWin.Window.pid'
-        ]).decode().strip()
-
-        binary = binary_from_pid(pid)
-
-        return binary, title
-
-    except Exception as e:
-        qdbus_failure_count += 1
-        log.debug(
-            "KDE Wayland window fetch failed (%d/%d): %s",
-            qdbus_failure_count,
-            qdbus_max_failure_count,
-            e
-        )
-        return None, None
-
-def get_active_window_info_gnome_wayland():
-    title = get_active_window_gnome_wayland_title()
-    return None, title
-
-def get_active_window_info_niri():
-    global niri_failure_count, niri_max_failure_count
-
-    if niri_failure_count >= niri_max_failure_count:
-        return None, None
-
-    try:
-        out = subprocess.check_output(
-            ['niri', 'msg', '--json', 'focused-window'],
-            stderr=subprocess.DEVNULL
-        ).decode().strip()
-        win = json.loads(out)
-        title = win.get('title')
-        pid = win.get('pid')
-        binary = binary_from_pid(pid) if pid else None
-        return binary, title
-    except Exception as e:
-        niri_failure_count += 1
-        log.debug("niri window fetch failed (%d/%d): %s", niri_failure_count, niri_max_failure_count, e)
-        return None, None
-
-def get_active_window_info_sway():
-    global sway_failure_count, sway_max_failure_count
-
-    if sway_failure_count >= sway_max_failure_count:
-        return None, None
-
-    try:
-        out = subprocess.check_output(
-            ['swaymsg', '-t', 'get_tree'],
-            stderr=subprocess.DEVNULL
-        ).decode().strip()
-        tree = json.loads(out)
-
-        def find_focused(node):
-            if node.get('focused'):
-                return node
-            for child in node.get('nodes', []) + node.get('floating_nodes', []):
-                result = find_focused(child)
-                if result:
-                    return result
-            return None
-
-        focused = find_focused(tree)
-        if focused:
-            title = focused.get('name')
-            pid = focused.get('pid')
-            binary = binary_from_pid(pid) if pid else None
-            return binary, title
-        return None, None
-    except Exception as e:
-        sway_failure_count += 1
-        log.debug("sway window fetch failed (%d/%d): %s", sway_failure_count, sway_max_failure_count, e)
-        return None, None
-
-def get_active_window_info_hyprland():
-    global hyprland_failure_count, hyprland_max_failure_count
-
-    if hyprland_failure_count >= hyprland_max_failure_count:
-        return None, None
-
-    try:
-        command = (['hyprctl', '--instance', hyprland_instance, 'activewindow', '-j']
-                   if hyprland_instance else ['hyprctl', 'activewindow', '-j'])
-        out = subprocess.check_output(command, stderr=subprocess.DEVNULL).decode().strip()
-        win = json.loads(out)
-        title = win.get('title')
-        pid = win.get('pid')
-        binary = binary_from_pid(pid) if pid else None
-        return binary, title
-    except Exception as e:
-        hyprland_failure_count += 1
-        log.debug("Hyprland window fetch failed (%d/%d): %s", hyprland_failure_count, hyprland_max_failure_count, e)
-        return None, None
-
-def get_active_window_title():
-
-    if hyprland_instance:
-        return get_active_window_info_hyprland()
-
-    if xdg_session_type == "x11" and display:
-        binary, title = get_active_window_info_x11()
-        if binary or title:
-            return binary, title
-    else:
-        binary, title = get_active_window_info_kde_wayland()
-        if binary or title:
-            return binary, title
-
-        binary, title = get_active_window_info_gnome_wayland()
-        if title:
-            return binary, title
-
-        binary, title = get_active_window_info_niri()
-        if binary or title:
-            return binary, title
-
-        binary, title = get_active_window_info_sway()
-        if binary or title:
-            return binary, title
-
-        binary, title = get_active_window_info_hyprland()
-        if binary or title:
-            return binary, title
-
-    log.debug("Unsupported session type or display not connected.")
-
-    return None, None
+active_window = None
+desktop_bus = None
+kwin_script = None
+touchpad_send_events = None
+gsettings_read_failed = False
 
 
 def emulate_shortcuts(shortcuts, touch_input, pressed, held_modifiers, duration_held=0):
@@ -910,109 +691,9 @@ def toggle_top_right_icon(current_state_is_enabled):
 
     log.info(f"Toggling top-right icon: {'Disabling' if current_state_is_enabled else 'Enabling'}")
 
-
-
-
-def qdbusSet(cmd):
-    global qdbus_failure_count, qdbus_max_failure_count
-
-    if qdbus_failure_count < qdbus_max_failure_count:
-        try:
-            sudo_user = os.environ.get('SUDO_USER')
-
-            if sudo_user is not None:
-                final_cmd = ['runuser', '-u', sudo_user] + cmd
-            else:
-                final_cmd = cmd
-
-            log.debug(final_cmd)
-            ret = subprocess.call(final_cmd)
-
-            if ret != 0:
-                raise subprocess.CalledProcessError(ret, final_cmd)
-
-        except Exception as e:
-            log.debug(e, exc_info=True)
-            qdbus_failure_count+=1
-    else:
-        log.debug('Qdbus failed more then: \"%s\" so is not try anymore', qdbus_max_failure_count)
-
-def qdbusSetTouchpadEnabled(value):
-    cmd = [
-        QDBUS,
-        'org.kde.KWin',
-        f'/org/kde/KWin/InputDevice/event{touchpad}',
-        'org.freedesktop.DBus.Properties.Set',
-        'org.kde.KWin.InputDevice',
-        'enabled',
-        str(bool(value)).lower()
-    ]
-    qdbusSet(cmd)
-
-def gsettingsSet(path, name, value):
-    global gsettings_failure_count, gsettings_max_failure_count
-
-    if gsettings_failure_count < gsettings_max_failure_count:
-        try:
-            sudo_user = os.environ.get('SUDO_USER')
-            if sudo_user is not None:
-                cmd = ['runuser', '-u', sudo_user, 'gsettings', 'set', path, name, str(value)]
-            else:
-                cmd = ['gsettings', 'set', path, name, str(value)]
-
-            log.debug(cmd)
-            ret = subprocess.call(cmd)
-            if ret != 0:
-                raise subprocess.CalledProcessError(ret, cmd)
-        except Exception as e:
-            log.debug(e, exc_info=True)
-            gsettings_failure_count+=1
-    else:
-        log.debug('Gsettings failed more than: "%s" so is not trying anymore', gsettings_max_failure_count)
-
-def gsettingsSetTouchpadSendEvents(value):
-    gsettingsSet('org.gnome.desktop.peripherals.touchpad', 'send-events', 'enabled' if value else 'disabled')
-
 def set_touchpad_prop_send_events(value):
-    global touchpad_name, gsettings_failure_count, gsettings_max_failure_count, qdbus_max_failure_count, qdbus_failure_count, xinput_failure_count, xinput_max_failure_count, synclient_status_failure_count, synclient_status_max_failure_count
-
-    # 1. priority - gsettings (gnome) or qdbus (kde)
-    if gsettings_failure_count < gsettings_max_failure_count:
-        gsettingsSetTouchpadSendEvents(value)
-    if qdbus_failure_count < qdbus_max_failure_count:
-        qdbusSetTouchpadEnabled(value)
-    else:
-        log.debug('Qdbus failed more than: "%s" so is not trying anymore', qdbus_max_failure_count)
-
-    # 2. priority - xinput
-    if xinput_failure_count > xinput_max_failure_count:
-        log.debug('Setting libinput Send Events via xinput failed more than: "%s" times so is not trying anymore', xinput_max_failure_count)
-    else:
-        try:
-            cmd = ["xinput", "enable" if value else "disable", touchpad_name]
-            log.debug(cmd)
-            subprocess.call(cmd)
-            ret = subprocess.call(cmd)
-            if ret != 0:
-                raise subprocess.CalledProcessError(ret, cmd)
-            return
-        except:
-            xinput_failure_count+=1
-            log.debug('Setting libinput Send Events via xinput failed')
-
-    # 3. priority - synclient
-    if synclient_status_failure_count > synclient_status_max_failure_count:
-        log.debug('Setting libinput Send Events via synclient failed more than: "%s" times so is not trying anymore', xinput_max_failure_count)
-    try:
-        cmd = ["synclient", "TouchpadOff=" + str(value)]
-        log.debug(cmd)
-        subprocess.call(cmd)
-        ret = subprocess.call(cmd)
-        if ret != 0:
-            raise subprocess.CalledProcessError(ret, cmd)
-        return
-    except:
-        synclient_status_failure_count+=1
+    if touchpad_send_events is None or touchpad_send_events.set(value) is None:
+        log.debug("No desktop method changed touchpad send-events to %s", value)
 
 
 def are_modifier_keys_pressed(modifier_names):
@@ -1413,18 +1094,15 @@ def check_config_values_changes():
 
 
 def gsettingsGet(path, name):
-    global gsettings_failure_count, gsettings_max_failure_count
-
-    if gsettings_failure_count < gsettings_max_failure_count:
-        try:
-            cmd = ['gsettings', 'get', path, name]
-            result = subprocess.check_output(cmd).rstrip()
-            return result
-        except Exception as e:
-            log.debug(e, exc_info=True)
-            gsettings_failure_count+=1
-    else:
-        log.debug('Gsettings failed more then: \"%s\" so is not try anymore', gsettings_max_failure_count)
+    global gsettings_read_failed
+    if gsettings_read_failed:
+        return None
+    try:
+        return subprocess.check_output(['gsettings', 'get', path, name]).rstrip()
+    except Exception as e:
+        log.debug(e, exc_info=True)
+        gsettings_read_failed = True
+        return None
 
 
 
@@ -1525,8 +1203,46 @@ def window_was_changed(binary, title=None):
 
 def check_window():
     while not stop_threads:
-        window_was_changed(*get_active_window_title())
+        window_was_changed(*active_window.query())
         sleep(0.5)
+
+
+def start_window_source():
+    """Choose one focused-window source; returns the thread target or None.
+
+    Compositor IPC answers reliably, so it wins over AT-SPI, which omits some
+    applications. Plasma 6 has no window query: a KWin script pushes changes
+    to the driver's session-bus object instead, with Plasma 5's query and
+    AT-SPI events as the fallbacks.
+    """
+    global desktop_bus, kwin_script
+    if active_window.backends:
+        return check_window
+    if xdg_session_type == "wayland":
+        script_path = kwin_script_path(os.environ)
+        try:
+            desktop_bus = DesktopBus(window_was_changed).start()
+            if script_path is not None:
+                kwin_script = KWinScript(desktop_bus, script_path)
+                kwin_script.load()
+                return None
+        except Exception as error:
+            log.debug("KWin script is unavailable: %s", error)
+            kwin_script = None
+            if desktop_bus is not None:
+                desktop_bus.close()
+                desktop_bus = None
+        plasma5 = plasma5_backend(shutil.which("qdbus") or shutil.which("qdbus6") or shutil.which("qdbus-qt6"))
+        if PYATSPI_AVAILABLE:
+            try:
+                pyatspi.Registry.getDesktop(0)
+                return check_window_pyatspi
+            except Exception:
+                log.debug("AT-SPI desktop is unavailable", exc_info=True)
+        if plasma5 is not None:
+            active_window.backends.append(plasma5)
+            active_window.failures[plasma5.name] = 0
+    return check_window
 
 
 def check_gnome_layout():
@@ -1559,6 +1275,13 @@ def cleanup():
             log.exception("Cannot deactivate DialPad")
     if status_server is not None:
         status_server.close()
+    if kwin_script is not None:
+        try:
+            kwin_script.unload()
+        except Exception:
+            log.debug("Cannot unload the KWin script", exc_info=True)
+    if desktop_bus is not None:
+        desktop_bus.close()
     if runtime is not None:
         runtime.close()
     fd_t.close()
@@ -1685,7 +1408,12 @@ try:
         thread = threading.Thread(target=load_keymap_listener_x11, daemon=True)
         threads.append(thread)
         thread.start()
-    runtime.submit_window(*get_active_window_title())
+    touchpad_send_events = TouchpadSendEvents(send_events_methods(
+        os.environ, xdg_session_type, touchpad_name=touchpad_name, touchpad_event=touchpad))
+    active_window = ActiveWindow(compositor_backends(
+        os.environ, xdg_session_type, x11_query=x11_active_window if display else None))
+    window_target = start_window_source()
+    runtime.submit_window(*active_window.query())
     try:
         while not runtime.install_startup(initial, requested=startup_requested,
                                           recovery_error=startup_recovery_error):
@@ -1707,16 +1435,10 @@ try:
         threads.append(thread)
         thread.start()
 
-    desktop_by_pyatspi = None
-    if PYATSPI_AVAILABLE and not hyprland_instance:
-        try:
-            desktop_by_pyatspi = pyatspi.Registry.getDesktop(0)
-        except Exception:
-            pass
-    target = check_window_pyatspi if desktop_by_pyatspi else check_window
-    thread = threading.Thread(target=target, daemon=True)
-    threads.append(thread)
-    thread.start()
+    if window_target is not None:
+        thread = threading.Thread(target=window_target, daemon=True)
+        threads.append(thread)
+        thread.start()
     listen_touchpad_events()
 except Exception:
     log.exception("DialPad runtime failed")

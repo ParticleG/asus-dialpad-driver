@@ -233,7 +233,7 @@ LOGS_INSTALL_LOG_FILE_PATH="$LOGS_DIR_PATH/$LOGS_INSTALL_LOG_FILE_NAME"
     # Runtime data and all shared modules must be available before any config writer.
     # Existing layouts, configuration and recovery are deliberately preserved.
     dialpad_install_backend || exit 1
-    install -m 644 -- dialpad.py dialpad_runtime.py "$INSTALL_DIR_PATH/" || exit 1
+    install -m 644 -- dialpad.py dialpad_runtime.py dialpad_desktop.py "$INSTALL_DIR_PATH/" || exit 1
 
     if [[ -f "$CONFIG_FILE_PATH" ]]; then
         echo "Preserving configuration: $CONFIG_FILE_PATH"

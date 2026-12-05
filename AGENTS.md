@@ -8,7 +8,7 @@ Linux userspace driver for ASUS DialPad touchpads: interprets dial gestures, sel
 
 ## Architecture & Data Flow
 
-- Source is flat: `dialpad.py` is the driver, `dialpad_runtime.py` owns runtime snapshots, `dialpad_layout.py` is the portable model/CLI, and `dialpad_layout_linux.py` provides Linux adaptation/persistence/status. The optional manager/editor and floating overlay are separate applications. There is no `src/` package or dependency-injection framework.
+- Source is flat: `dialpad.py` is the driver, `dialpad_runtime.py` owns runtime snapshots, `dialpad_layout.py` is the portable model/CLI, `dialpad_layout_linux.py` provides Linux adaptation/persistence/status, and `dialpad_desktop.py` holds per-desktop integration (focused-window backends, the KWin script and its session-bus object, touchpad send-events methods). The optional manager/editor and floating overlay are separate applications. There is no `src/` package or dependency-injection framework.
 - `dialpad.py` initializes sessions and devices at module scope. **Do not import it from tests or tools**: importing can open hardware/display connections and exit the process. Extract pure helpers when isolation is needed.
 - Flow: touchpad libevdev events → geometry/gesture state → ordered application mapping and shortcut selection → uinput key/relative events or shell commands. Activation additionally sends I2C commands. Keyboard and window/keymap listeners maintain modifier and application state.
 - One `RuntimeOwner` publishes prepared snapshots at complete no-contact input boundaries. Window/keymap callbacks and file watchers queue updates; a complete output sequence pins one device. Some legacy activation/session state remains global. There is no asyncio event-loop architecture.
