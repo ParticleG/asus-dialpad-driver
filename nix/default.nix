@@ -64,7 +64,7 @@ python3Packages.buildPythonPackage {
     mkdir -p "$data/layouts" "$out/bin"
     install -m755 dialpad.py "$data/dialpad.py"
     install -m644 dialpad_layout.py dialpad_layout_linux.py dialpad_runtime.py dialpad_desktop.py \
-      dialpad_gesture.py \
+      dialpad_gesture.py dialpad_passthrough.py \
       dialpad_events.json bundled-layouts.json "$data/"
     for layout in layouts/*.py layouts/*.json; do
       [ ! -f "$layout" ] || install -m644 "$layout" "$data/layouts/"

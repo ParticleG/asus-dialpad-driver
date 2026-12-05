@@ -19,7 +19,7 @@ DRIVER = compile(ast.Module(body=[
     node for node in ast.parse(SOURCE.read_text(encoding="utf-8")).body
     if isinstance(node, ast.FunctionDef) and node.name in {
         "process_touch_frame", "finish_gesture", "center_action", "rotation_action",
-        "gesture_feedback", "gesture_modifiers", "dial_claims",
+        "gesture_feedback", "gesture_modifiers", "dial_claims", "claimed_geometry",
     }], type_ignores=[]), str(SOURCE), "exec")
 
 CX, CY, RADIUS = 586, 573, 459.5
@@ -195,6 +195,7 @@ class DriverFrameTests(unittest.TestCase):
             "select_dial_touch": select_dial_touch, "slice_index": slice_index,
             "scroll_acceleration_multiplier": scroll_acceleration_multiplier,
             "set_touchpad_prop_send_events": mock.Mock(), "request_action_metadata": mock.Mock(),
+            "passthrough": None,
             "request_ring_metadata": mock.Mock(), "send_to_socket": mock.Mock(),
             "toggle_top_right_icon": mock.Mock(), "execute_command": mock.Mock(),
             "are_modifier_keys_pressed": mock.Mock(return_value=True),

@@ -53,6 +53,7 @@ from dialpad_desktop import (
     uses_gnome_input_sources,
 )
 from dialpad_gesture import scroll_acceleration_multiplier, select_dial_touch, slice_index
+from dialpad_passthrough import TouchpadPassthrough
 from dialpad_runtime import (
     CONTACT_KEYS, CandidateError, Geometry, PreparedLayout, RuntimeOwner,
     action_capabilities, matching_action, source_status,
@@ -239,6 +240,10 @@ while try_times > 0:
 
             if touchpad_detected == 1:
                 if "S: " in line:
+                    # Not hardware: the driver's own touchpad clone, or another uinput device.
+                    if "/devices/virtual/" in line:
+                        touchpad_detected = 0
+                        continue
                     # search device id
                     device_id = re.sub(r".*i2c-(\d+)/.*$", r'\1', line).replace("\n", "")
                     log.info('Set touchpad device id %s from %s', device_id, line.strip())
@@ -615,6 +620,8 @@ active_window = None
 desktop_bus = None
 kwin_script = None
 touchpad_send_events = None
+# Grabs the touchpad while the DialPad is on and forwards the other touches.
+passthrough = None
 gsettings_read_failed = False
 
 
@@ -836,6 +843,39 @@ def dial_claims(geometry, x, y):
     return bool(dialpad) and geometry.position(x, y)[0] <= geometry.radius
 
 
+def claimed_geometry():
+    gesture = runtime.gesture
+    return (gesture.snapshot if gesture.active else runtime.current).geometry
+
+
+def owns_contact(x, y):
+    """Whether a contact touching down at x, y never reaches the pointer."""
+    return x is not None and y is not None and dial_claims(claimed_geometry(), x, y)
+
+
+def stop_passthrough():
+    global passthrough
+    current, passthrough = passthrough, None
+    try:
+        current.close()
+    except Exception:
+        log.warning("Cannot release the touchpad clone", exc_info=True)
+
+
+def update_touchpad_owner():
+    """Grab the touchpad while the DialPad is on, switching only between touches."""
+    wanted = bool(dialpad)
+    if passthrough is None or passthrough.grabbed == wanted or not runtime.contacts.idle:
+        return
+    try:
+        if passthrough.set_grabbed(wanted):
+            log.debug("Touchpad %s", "grabbed for the DialPad" if wanted else "released")
+    except Exception:
+        log.warning("Cannot %s the touchpad; touches on the dial may move the pointer",
+                    "grab" if wanted else "release", exc_info=True)
+        stop_passthrough()
+
+
 def process_touch_frame(now):
     contacts, gesture = runtime.contacts, runtime.gesture
     if not contacts.synchronized or not contacts.frame_complete:
@@ -846,9 +886,9 @@ def process_touch_frame(now):
         return
     if contacts.awaiting_release:
         return
-    claimed_geometry = (gesture.snapshot if gesture.active else runtime.current).geometry
+    claimed = claimed_geometry()
     picked = select_dial_touch(contacts.touches(), gesture.touch_id,
-                               lambda x, y: dial_claims(claimed_geometry, x, y))
+                               lambda x, y: dial_claims(claimed, x, y))
     if gesture.active and (picked is None or picked[0] != gesture.touch_id):
         # The followed finger lifted while other contacts stay down: release it
         # now; the next dial touch starts on a following frame.
@@ -884,7 +924,7 @@ def process_touch_frame(now):
         gesture.center_triggered = False
         gesture.rotation.reset()
         return
-    if not gesture.tap_disabled:
+    if not gesture.tap_disabled and (passthrough is None or not passthrough.grabbed):
         set_touchpad_prop_send_events(0)
         gesture.tap_disabled = True
     if distance < geometry.center_radius:
@@ -971,6 +1011,9 @@ def synchronize_touchpad():
         x=d_t.value[EV_ABS.ABS_X], y=d_t.value[EV_ABS.ABS_Y],
         type_a=slots is None and d_t.has(EV_ABS.ABS_MT_POSITION_X), tools=tools,
     )
+    if passthrough is not None:
+        passthrough.resynchronize()
+        passthrough.flush(owns_contact)
 
 
 def listen_touchpad_events():
@@ -989,8 +1032,13 @@ def listen_touchpad_events():
             try:
                 for event in d_t.events():
                     last_event_time = time()
-                    runtime.contacts.feed(event.code.name, event.value)
+                    name = event.code.name
+                    runtime.contacts.feed(name, event.value)
+                    if passthrough is not None:
+                        passthrough.feed(name, event.value)
                     if event.matches(EV_SYN.SYN_REPORT):
+                        if passthrough is not None:
+                            passthrough.flush(owns_contact)
                         process_touch_frame(last_event_time)
             except device.EventsDroppedException:
                 synchronize_touchpad()
@@ -999,6 +1047,7 @@ def listen_touchpad_events():
             if (runtime.contacts.idle and disable_due_inactivity_time and dialpad and
                     last_event_time and time() > last_event_time + disable_due_inactivity_time):
                 deactivate_dialpad()
+            update_touchpad_owner()
             runtime.commit()
             payload = runtime.metadata_result()
             if payload is not None and socket_enabled:
@@ -1302,6 +1351,8 @@ def cleanup():
         desktop_bus.close()
     if runtime is not None:
         runtime.close()
+    if passthrough is not None:
+        stop_passthrough()
     fd_t.close()
     if display_wayland:
         display_wayland.disconnect()
@@ -1457,6 +1508,13 @@ try:
         thread = threading.Thread(target=window_target, daemon=True)
         threads.append(thread)
         thread.start()
+    try:
+        passthrough = TouchpadPassthrough.create(d_t)
+        if passthrough is None:
+            log.info("The touchpad has no multitouch slots; touches on the dial may move the pointer")
+    except Exception:
+        log.warning("Cannot clone the touchpad; touches on the dial may move the pointer",
+                    exc_info=True)
     listen_touchpad_events()
 except Exception:
     log.exception("DialPad runtime failed")

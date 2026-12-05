@@ -15,12 +15,13 @@ from unittest import mock
 from libevdev import EV_ABS, EV_KEY, EV_SYN, InputEvent, device
 
 from dialpad_gesture import scroll_acceleration_multiplier, select_dial_touch, slice_index
+from dialpad_passthrough import TouchpadPassthrough
 from dialpad_runtime import CONTACT_KEYS, ContactState, Geometry, GestureState, matching_action
 
 SOURCE = Path(__file__).resolve().parents[1] / "dialpad.py"
 FUNCTIONS = {
     "synchronize_touchpad", "listen_touchpad_events", "process_touch_frame", "finish_gesture",
-    "dial_claims",
+    "dial_claims", "claimed_geometry", "owns_contact", "update_touchpad_owner", "stop_passthrough",
     "center_action", "rotation_action", "gesture_feedback", "gesture_modifiers",
     "listen_keyboard_events",
 }
@@ -64,11 +65,21 @@ class FakeTouchpad:
         self.script = list(script)
         self.sync_count = 0
         self.pending_sync = []
-        self.value = {EV_KEY.BTN_TOUCH: 0, EV_KEY.BTN_TOOL_FINGER: 0, EV_ABS.ABS_X: 0, EV_ABS.ABS_Y: 0}
+        self.value = {EV_KEY.BTN_TOUCH: 0, EV_KEY.BTN_TOOL_FINGER: 0, EV_KEY.BTN_LEFT: 0,
+                      EV_ABS.ABS_X: 0, EV_ABS.ABS_Y: 0}
         self.slots = [{EV_ABS.ABS_MT_TRACKING_ID: -1, EV_ABS.ABS_MT_POSITION_X: 0,
                        EV_ABS.ABS_MT_POSITION_Y: 0}]
         self.num_slots = 1
         self.current_slot = 0
+        # An empty pipe: no input is waiting when the driver grabs.
+        self.fd, self._writer = os.pipe()
+        self.grabs = []
+
+    def grab(self):
+        self.grabs.append("grab")
+
+    def ungrab(self):
+        self.grabs.append("ungrab")
 
     def has(self, code):
         return code in self.value
@@ -86,6 +97,9 @@ class FakeTouchpad:
             self.namespace["stop_threads"] = True
             return
         kind, payload = self.script.pop(0)
+        if kind == "call":
+            payload()
+            return
         if kind == "drop":
             self.pending_sync = payload
             yield InputEvent(EV_SYN.SYN_DROPPED, 0)
@@ -115,6 +129,19 @@ def move(x, y):
 def lift():
     return [(EV_ABS.ABS_MT_TRACKING_ID, -1), (EV_KEY.BTN_TOUCH, 0), (EV_KEY.BTN_TOOL_FINGER, 0),
             (EV_SYN.SYN_REPORT, 0)]
+
+
+class FakeClone:
+    evbits = {EV_ABS: [EV_ABS.ABS_X, EV_ABS.ABS_Y, EV_ABS.ABS_MT_SLOT, EV_ABS.ABS_MT_TRACKING_ID,
+                       EV_ABS.ABS_MT_POSITION_X, EV_ABS.ABS_MT_POSITION_Y],
+              EV_KEY: [EV_KEY.BTN_TOUCH, EV_KEY.BTN_TOOL_FINGER, EV_KEY.BTN_LEFT]}
+    _uinput = None
+
+    def __init__(self):
+        self.frames = []
+
+    def send_events(self, events):
+        self.frames.append([(event.code.name, event.value) for event in events])
 
 
 class InputRecoveryTests(unittest.TestCase):
@@ -161,10 +188,12 @@ class InputRecoveryTests(unittest.TestCase):
             "request_action_metadata": mock.Mock(), "request_ring_metadata": mock.Mock(),
             "send_to_socket": mock.Mock(), "toggle_top_right_icon": mock.Mock(),
             "are_modifier_keys_pressed": mock.Mock(return_value=True),
-            "deactivate_dialpad": mock.Mock(),
+            "deactivate_dialpad": mock.Mock(), "passthrough": None,
         }
         exec(CODE, namespace)
-        namespace["d_t"] = FakeTouchpad(namespace, script)
+        namespace["d_t"] = touchpad = FakeTouchpad(namespace, script)
+        self.addCleanup(os.close, touchpad.fd)
+        self.addCleanup(os.close, touchpad._writer)
         return namespace
 
     def test_many_overruns_resynchronize_without_recursion_or_actions(self):
@@ -201,6 +230,38 @@ class InputRecoveryTests(unittest.TestCase):
                          [(0,), (1,), (0,), (1,)])
         self.assertEqual(namespace["d_t"].sync_count, 2)
         namespace["log"].exception.assert_not_called()
+
+    def test_dial_touches_never_reach_the_pointer_while_other_touches_do(self):
+        outside = (100, 900)
+        namespace = self.namespace([
+            ("events", []),
+            ("events", touch(*RING_TOP)),
+            ("events", move(RING_TOP[0] + 40, RING_TOP[1] + 10)),
+            ("events", lift()),
+            ("events", touch(*outside, tracking_id=2)),
+            ("events", move(outside[0] + 30, outside[1])),
+            ("events", lift()),
+        ])
+        touchpad = namespace["d_t"]
+        touchpad.script.append(("call", lambda: namespace.update(dialpad=False)))
+        clone = FakeClone()
+        namespace["passthrough"] = TouchpadPassthrough(touchpad, clone)
+        namespace["listen_touchpad_events"]()
+
+        self.assertEqual(touchpad.grabs, ["grab", "ungrab"],
+                         "grabbed while the DialPad is on, released once it is off")
+        forwarded = [event for frame in clone.frames for event in frame]
+        self.assertNotIn(("ABS_MT_TRACKING_ID", 1), forwarded)
+        self.assertNotIn(("ABS_MT_POSITION_Y", RING_TOP[1]), forwarded)
+        self.assertEqual(clone.frames[0][:4], [
+            ("ABS_MT_SLOT", 0), ("ABS_MT_TRACKING_ID", 2),
+            ("ABS_MT_POSITION_X", outside[0]), ("ABS_MT_POSITION_Y", outside[1])])
+        self.assertIn(("ABS_MT_POSITION_X", outside[0] + 30), clone.frames[1])
+        self.assertEqual(clone.frames[-1], [("ABS_MT_TRACKING_ID", -1), ("BTN_TOUCH", 0),
+                                            ("BTN_TOOL_FINGER", 0), ("SYN_REPORT", 0)])
+        # The grab, not the desktop's send-events switch, hides the dial touch.
+        namespace["set_touchpad_prop_send_events"].assert_not_called()
+        namespace["log"].warning.assert_not_called()
 
     def test_keyboard_resumes_with_actual_modifier_state(self):
         namespace = self.namespace([])

@@ -33,7 +33,7 @@ class OverlayTests(unittest.TestCase):
         functions = {
             "publish_runtime_snapshot", "request_ring_metadata", "request_action_metadata",
             "gesture_modifiers", "gesture_feedback", "center_action", "rotation_action",
-            "finish_gesture", "process_touch_frame", "dial_claims",
+            "finish_gesture", "process_touch_frame", "dial_claims", "claimed_geometry",
         }
         tree = ast.parse(driver_path.read_text(encoding="utf-8"), filename=str(driver_path))
         cls.driver_code = compile(ast.Module(
@@ -109,6 +109,7 @@ class OverlayTests(unittest.TestCase):
             "slice_index": slice_index, "scroll_acceleration_multiplier": scroll_acceleration_multiplier,
             "get_current_value": mock.Mock(return_value=None),
             "set_touchpad_prop_send_events": mock.Mock(), "load_all_config_values": mock.Mock(),
+            "passthrough": None,
         }
         exec(self.driver_code, namespace)
         return SimpleNamespace(**namespace, flush_metadata=flush_metadata)
