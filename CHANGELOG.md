@@ -35,6 +35,7 @@
 - Open event-value help, rather than executable display-query help, when F1 is pressed in a numeric relative-event field.
 - Select tool-ring highlight sectors by stable function index even for duplicate or empty titles; match the reserved `none` rule only after binary and window-title rules fail.
 - Reject translated placeholders with incompatible format specifications or conversions, falling back to English; clean project-owned service and privileged artifacts from partial installs even when `dialpad.py` is missing.
+- Match the user service's Wayland socket to a Hyprland instance and poll its foreground window instead of relying on incomplete AT-SPI events or an inherited `HYPRLAND_INSTANCE_SIGNATURE`.
 
 ## 2.6.0 (11.10.2026)
 

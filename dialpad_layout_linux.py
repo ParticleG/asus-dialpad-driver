@@ -109,6 +109,21 @@ def uses_gnome_input_sources(environ) -> bool:
     }
 
 
+def hyprland_instance_for_display(environ, instances) -> str | None:
+    """Match a Hyprland instance to this driver's Wayland display."""
+    if environ.get("XDG_SESSION_TYPE", "").casefold() != "wayland":
+        return None
+    display = environ.get("WAYLAND_DISPLAY")
+    if not display:
+        return None
+    matches = [
+        entry["instance"] for entry in instances
+        if isinstance(entry, dict) and entry.get("wl_socket") == display
+        and isinstance(entry.get("instance"), str) and entry["instance"]
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
 def read_gnome_input_source(get_setting) -> tuple[int, str] | None:
     """Read GNOME's selected XKB source without mistaking GVariant types for data."""
     def sources(name):

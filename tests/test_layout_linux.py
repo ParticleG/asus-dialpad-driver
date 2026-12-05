@@ -24,7 +24,7 @@ from dialpad_layout_linux import (
     initialize_config, load_layout, load_recovery, load_trusted_python,
     read_config, remove_user_layout, requested_layout, save_recovery, update_config,
     validate_device_geometry, select_keyboard_device, uses_gnome_input_sources,
-    read_gnome_input_source,
+    read_gnome_input_source, hyprland_instance_for_display,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,6 +100,23 @@ class InputSessionTests(unittest.TestCase):
         self.assertTrue(uses_gnome_input_sources({"XDG_CURRENT_DESKTOP": "ubuntu:GNOME"}))
         self.assertTrue(uses_gnome_input_sources({"DESKTOP_SESSION": "gnome-xorg"}))
         self.assertFalse(uses_gnome_input_sources({}))
+
+    def test_hyprland_instance_matches_running_wayland_display(self):
+        instances = [
+            {"instance": "other", "wl_socket": "wayland-0"},
+            {"instance": "current", "wl_socket": "wayland-1"},
+        ]
+        session = {
+            "XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-1",
+        }
+        self.assertEqual(hyprland_instance_for_display(session, instances), "current")
+        self.assertIsNone(hyprland_instance_for_display(
+            {**session, "WAYLAND_DISPLAY": "wayland-2"}, instances))
+        self.assertIsNone(hyprland_instance_for_display(
+            {**session, "XDG_SESSION_TYPE": "x11"}, instances))
+        self.assertIsNone(hyprland_instance_for_display(
+            {"XDG_SESSION_TYPE": "wayland"}, instances))
+        self.assertIsNone(hyprland_instance_for_display(session, instances + [instances[1]]))
 
     def test_empty_gvariant_sources_do_not_require_an_active_source(self):
         for value in (b"@a(ss) []", b"[]"):

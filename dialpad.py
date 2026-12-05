@@ -46,7 +46,7 @@ from dialpad_layout_linux import (
     load_layout, compile_layout, validate_device_geometry, read_config,
     update_config, requested_layout, save_recovery, load_recovery, StatusServer,
     close_virtual_device, select_keyboard_device, uses_gnome_input_sources,
-    read_gnome_input_source,
+    read_gnome_input_source, hyprland_instance_for_display,
 )
 from dialpad_runtime import (
     CONTACT_KEYS, CandidateError, Geometry, PreparedLayout, RuntimeOwner,
@@ -110,6 +110,16 @@ xdg_session_type = os.environ.get('XDG_SESSION_TYPE')
 if not xdg_session_type:
     log.error("XDG session type is not set. Exiting.")
     sys.exit(1)
+
+hyprland_instance = None
+if xdg_session_type == "wayland" and os.environ.get("WAYLAND_DISPLAY") and shutil.which("hyprctl"):
+    try:
+        instances = subprocess.check_output(
+            ["hyprctl", "instances", "-j"], stderr=subprocess.DEVNULL
+        )
+        hyprland_instance = hyprland_instance_for_display(os.environ, json.loads(instances))
+    except (OSError, subprocess.CalledProcessError, ValueError, TypeError) as error:
+        log.debug("Hyprland instance detection failed: %s", error)
 
 # Setup display for X11
 display = None
@@ -778,10 +788,9 @@ def get_active_window_info_hyprland():
         return None, None
 
     try:
-        out = subprocess.check_output(
-            ['hyprctl', 'activewindow', '-j'],
-            stderr=subprocess.DEVNULL
-        ).decode().strip()
+        command = (['hyprctl', '--instance', hyprland_instance, 'activewindow', '-j']
+                   if hyprland_instance else ['hyprctl', 'activewindow', '-j'])
+        out = subprocess.check_output(command, stderr=subprocess.DEVNULL).decode().strip()
         win = json.loads(out)
         title = win.get('title')
         pid = win.get('pid')
@@ -793,6 +802,9 @@ def get_active_window_info_hyprland():
         return None, None
 
 def get_active_window_title():
+
+    if hyprland_instance:
+        return get_active_window_info_hyprland()
 
     if xdg_session_type == "x11" and display:
         binary, title = get_active_window_info_x11()
@@ -1693,7 +1705,7 @@ try:
         thread.start()
 
     desktop_by_pyatspi = None
-    if PYATSPI_AVAILABLE:
+    if PYATSPI_AVAILABLE and not hyprland_instance:
         try:
             desktop_by_pyatspi = pyatspi.Registry.getDesktop(0)
         except Exception:
