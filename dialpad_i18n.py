@@ -1,19 +1,22 @@
-"""Manager-only translations and per-user language preference.
+"""Translations and the per-user language preference of the manager and overlays.
 
 Messages are addressed by stable dot-separated paths in nested JSON catalogs.
-English is an independent catalog and the fallback language. Only the GUI
-imports this module; translation never touches the layout model or user data.
+English is an independent catalog and the fallback language. Only user
+interfaces import this module; translation never touches the layout model or
+user data. Qt is imported only by the functions that need it, so the GTK
+overlay can translate without PySide6.
 """
 from __future__ import annotations
 
 from collections import Counter
+import configparser
 import json
+import locale
 import logging
+import os
 from pathlib import Path
 import re
 from string import Formatter
-
-from PySide6.QtCore import QLibraryInfo, QLocale, QSettings, QTranslator
 
 log = logging.getLogger(__name__)
 LANGUAGES = ("system", "en_US", "zh_CN", "zh_TW")
@@ -67,8 +70,30 @@ def language_for(preference, system_locale):
 
 
 def manager_settings():
+    from PySide6.QtCore import QSettings
+
     return QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
                      "asus-dialpad-driver", "layout-manager")
+
+
+def saved_preference():
+    """The manager's language choice without Qt (QSettings' INI file), or "system"."""
+    config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(config_home / "asus-dialpad-driver" / "layout-manager.conf", encoding="utf-8")
+    except (OSError, configparser.Error):
+        return "system"
+    selected = parser.get("ui", "language", fallback="system")
+    preference = _LEGACY_PREFERENCES.get(selected, selected)
+    return preference if preference in LANGUAGES else "system"
+
+
+def _system_locale():
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        if os.environ.get(name):
+            return os.environ[name].split(".")[0]
+    return locale.getlocale()[0] or "en_US"
 
 
 def _fields(template):
@@ -116,15 +141,9 @@ def _check_translations(catalog, english, prefix=""):
             del catalog[name]
 
 
-def initialize_i18n(app, *, settings=None, preference=None, system_locale=None, catalog_dir=CATALOG_DIR):
-    """Call before constructing a window; a preference change never rebuilds it."""
-    global _english, _catalog, _language, _preference, _settings, _qt_translator
-    _settings = settings if settings is not None else manager_settings()
-    selected = preference if preference is not None else _settings.value("ui/language", "system")
-    # Installations predating the catalog-aligned identifier keep their explicit English choice.
-    selected = _LEGACY_PREFERENCES.get(selected, selected)
-    _preference = selected if selected in LANGUAGES else "system"
-    _language = language_for(_preference, system_locale or QLocale.system().bcp47Name())
+def _load_language(language, catalog_dir):
+    global _english, _catalog, _language
+    _language = language
     # English is required: missing packaging must not silently display message IDs.
     _english = load_catalog("en_US", catalog_dir)
     _catalog = {}
@@ -134,6 +153,19 @@ def initialize_i18n(app, *, settings=None, preference=None, system_locale=None, 
             _check_translations(_catalog, _english)
         except (OSError, ValueError) as exc:
             log.warning("Cannot load %s translations; using English: %s", _language, exc)
+
+
+def initialize_i18n(app, *, settings=None, preference=None, system_locale=None, catalog_dir=CATALOG_DIR):
+    """Call before constructing a window; a preference change never rebuilds it."""
+    from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+
+    global _preference, _settings, _qt_translator
+    _settings = settings if settings is not None else manager_settings()
+    selected = preference if preference is not None else _settings.value("ui/language", "system")
+    # Installations predating the catalog-aligned identifier keep their explicit English choice.
+    selected = _LEGACY_PREFERENCES.get(selected, selected)
+    _preference = selected if selected in LANGUAGES else "system"
+    _load_language(language_for(_preference, system_locale or QLocale.system().bcp47Name()), catalog_dir)
     if _qt_translator is not None:
         app.removeTranslator(_qt_translator)
         _qt_translator = None
@@ -147,6 +179,19 @@ def initialize_i18n(app, *, settings=None, preference=None, system_locale=None, 
     return _language
 
 
+def initialize_without_qt(*, preference=None, system_locale=None, catalog_dir=CATALOG_DIR):
+    """Select the manager's language for a process without Qt (the GTK overlay)."""
+    global _preference
+    _preference = preference if preference in LANGUAGES else saved_preference()
+    _load_language(language_for(_preference, system_locale or _system_locale()), catalog_dir)
+    return _language
+
+
+def overlay_labels():
+    """The overlay's texts (the keys of dialpad_painter.LABELS) in the current language."""
+    return {key: tr(f"overlay.{key}") for key in ("dialpad", "choose", "release", "list", "back")}
+
+
 def language_preference():
     return _preference
 
@@ -157,6 +202,8 @@ def current_language():
 
 def save_language_preference(preference):
     """Persist for the next launch, without changing the active translations."""
+    from PySide6.QtCore import QSettings
+
     global _preference
     if preference not in LANGUAGES:
         raise ValueError("Unsupported interface language")

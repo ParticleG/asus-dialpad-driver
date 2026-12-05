@@ -43,6 +43,9 @@
 - Run commands and macros in order on an action thread, so a slow or long-running command no longer freezes the dial; values shown after an action wait for its commands.
 - Control the running driver through its status socket: `asus-dialpad-layout control toggle|enable|disable|reload|calibrate-start|calibrate-cancel`. Status now also reports `enabled`, `pointer_passthrough`, the applied dial geometry and the last calibration.
 - Guided calibration, ported from Turnpad: trace the printed ring and the centre button, the driver fits circles to the strokes, and `asus-dialpad-layout save-calibration` writes the measured geometry into a user layout and activates it.
+- Show the floating overlay as a gtk4-layer-shell surface on niri, Hyprland, sway and KDE Plasma: it never takes keyboard focus, so turning the DialPad on no longer steals focus from the focused window, and clicks pass through it. Other desktops keep the Qt window.
+- Draw the overlay with one Cairo renderer ported from Turnpad, with skins (`glass`, `midnight`, `frost`, `proart`, `classic`, or user skins in `<config_dir>/skins/`), a gauge for a confirmed function and a group's list beside the dial. New settings `skin`, `overlay_position` and `overlay_scale`.
+- Read every queued overlay datagram as one JSON object, so feedback longer than 1024 bytes or with nested data is no longer dropped.
 - Keep upstream's dropped-event recovery semantics in the runtime owner: a contact that was down while frames were lost is ignored until it lifts, so an interrupted gesture cannot run its release action.
 - Remove the hidraw udev rule under the name the installer creates, and treat it as an owned artifact during partial-install removal.
 

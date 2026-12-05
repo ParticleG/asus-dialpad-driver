@@ -1,6 +1,7 @@
 """Rendering and isolated driver feedback; no sockets or hardware."""
 import ast
 from copy import deepcopy
+import json
 import math
 import os
 from pathlib import Path
@@ -13,16 +14,34 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
+    import cairo  # noqa: F401
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QFont, QFontMetricsF, QIcon, QImage
+    from PySide6.QtGui import QIcon, QImage
     from PySide6.QtWidgets import QApplication
 except ImportError as exc:
-    raise unittest.SkipTest("The optional overlay requires PySide6") from exc
+    raise unittest.SkipTest("The optional overlay requires PySide6 and pycairo") from exc
 
 from dialpad_layout_editor import RingPreview
-from dialpad_overlay import COLOR_CENTER_BG, COLOR_CENTER_FONT, COLOR_PROGRESS, OverlayCanvas, label_lines
+from dialpad_overlay import BOX_WIDTH, DIAL_SCALE, OverlayCanvas
+from dialpad_overlay_gtk import PRELOADED, preload_command, wants_layer_shell, without_preload
+from dialpad_painter import ICON_R, parse_feedback
 from dialpad_gesture import scroll_acceleration_multiplier, select_dial_touch, slice_index
 from dialpad_runtime import Geometry, GestureState, matching_action
+from dialpad_skins import builtin_skins, resolve_skin, skin_payload
+
+CENTER = BOX_WIDTH / 2
+
+
+def bubble_edge(index, count):
+    """A point inside a menu bubble but outside its icon, in canvas pixels."""
+    angle = math.radians((index + .5) * 360 / count - 90)
+    radius = (ICON_R + 18) * DIAL_SCALE
+    return round(CENTER + radius * math.cos(angle)), round(CENTER + radius * math.sin(angle))
+
+
+def close(color, rgba, tolerance=3):
+    return all(abs(channel - round(value * 255)) <= tolerance
+               for channel, value in zip((color.red(), color.green(), color.blue(), color.alpha()), rgba))
 
 
 class OverlayTests(unittest.TestCase):
@@ -59,17 +78,18 @@ class OverlayTests(unittest.TestCase):
         self.canvas.render(image)
         return image
 
-    def assert_selection(self, selected_index):
+    def assert_selection(self, selected_index, count=4):
         image = self.image()
-        for index in range(4):
-            angle = math.radians((index + .5) * 90 - 90)
-            x = round(137.5 + 75 * math.cos(angle))
-            y = round(137.5 + 75 * math.sin(angle))
-            color = image.pixelColor(x, y)
-            if index == selected_index:
-                self.assertEqual(color, COLOR_PROGRESS)
-            else:
-                self.assertEqual(color.alpha(), 0)
+        accent = self.canvas.skin["accent"]
+        for index in range(count):
+            color = image.pixelColor(*bubble_edge(index, count))
+            self.assertEqual(close(color, accent), index == selected_index, f"bubble {index}")
+
+    def assert_confirmed(self, selected_index):
+        """A confirmed function shows its gauge; the selection identity is kept."""
+        self.assertTrue(self.canvas.active)
+        self.assertEqual(self.canvas.selected_index, selected_index)
+        self.assert_selection(None)
 
     def driver_feedback(self, second_title):
         snapshot = SimpleNamespace(
@@ -121,7 +141,7 @@ class OverlayTests(unittest.TestCase):
         exec(self.driver_code, namespace)
         return SimpleNamespace(**namespace, flush_metadata=flush_metadata)
 
-    def test_missing_unreadable_and_unknown_theme_icons_preserve_slice_labels(self):
+    def test_missing_unreadable_and_unknown_icons_fall_back_to_the_title_icon(self):
         payload = {"titles": ["Volume Preview", "Brightness", "Scroll", None]}
         expected = self.image(payload)
         broken = self.root / "broken.svg"
@@ -130,7 +150,7 @@ class OverlayTests(unittest.TestCase):
             with self.subTest(icon=icon):
                 self.assertEqual(self.image({**payload, "icons": [icon]}), expected)
 
-    def test_local_svg_and_theme_icons_share_the_slice_angle_and_do_not_erase_the_center(self):
+    def test_local_svg_and_theme_icons_draw_in_the_bubble_and_do_not_erase_the_center(self):
         theme = self.root / "dialpad-test-theme"
         icons = theme / "16x16" / "actions"
         icons.mkdir(parents=True)
@@ -144,30 +164,26 @@ class OverlayTests(unittest.TestCase):
         self.addCleanup(QIcon.setThemeSearchPaths, QIcon.themeSearchPaths())
         QIcon.setThemeSearchPaths([str(self.root)])
         QIcon.setThemeName("dialpad-test-theme")
-        # Five slices previously placed the icon at a different angle from its label.
         payload = {"titles": ["First", "Second", "Third", "Fourth", "Fifth"]}
+        plain = self.image({**payload, "icons": [None] * 5})
         local = self.image({**payload, "icons": [str(svg)]})
         themed = self.image({**payload, "icons": ["dialpad-test-solid"]})
         self.assertEqual(themed, local)
         angle = math.radians(36 - 90)
-        x, y = round(137.5 + 75 * math.cos(angle)), round(137.5 + 75 * math.sin(angle))
-        self.assertEqual(local.pixelColor(x, y), COLOR_CENTER_FONT)
-        self.assertEqual(local.pixelColor(137, 137), COLOR_CENTER_BG)
+        x = round(CENTER + ICON_R * DIAL_SCALE * math.cos(angle))
+        y = round(CENTER + ICON_R * DIAL_SCALE * math.sin(angle))
+        self.assertTrue(close(local.pixelColor(x, y), self.canvas.skin["palette"]["icon"][:3] + (1,), 40),
+                        "the first slice's bubble shows the icon")
+        self.assertNotEqual(local.pixelColor(x, y), plain.pixelColor(x, y))
+        self.assertEqual(local.pixelColor(round(CENTER), round(CENTER + 40)),
+                         plain.pixelColor(round(CENTER), round(CENTER + 40)))
 
-    def test_selected_sectors_follow_clockwise_from_top_for_non_quadrant_counts(self):
+    def test_selected_bubbles_follow_clockwise_from_top_for_non_quadrant_counts(self):
         for count in (3, 5, 8):
             with self.subTest(count=count):
                 titles = [str(index) for index in range(count)]
-                image = self.image({"titles": titles, "title": titles[0], "selected_index": 0})
-                for fraction in (.1, .9):
-                    angle = math.radians(360 / count * fraction - 90)
-                    x = round(137.5 + 75 * math.cos(angle))
-                    y = round(137.5 + 75 * math.sin(angle))
-                    self.assertEqual(image.pixelColor(x, y), COLOR_PROGRESS)
-                angle = math.radians(360 / count * 1.5 - 90)
-                x = round(137.5 + 75 * math.cos(angle))
-                y = round(137.5 + 75 * math.sin(angle))
-                self.assertEqual(image.pixelColor(x, y).alpha(), 0)
+                self.canvas.set_feedback({"titles": titles, "title": titles[0], "selected_index": 0})
+                self.assert_selection(0, count)
 
     def test_duplicate_and_empty_titles_do_not_determine_the_selected_sector(self):
         for title in ("Shared", ""):
@@ -200,24 +216,24 @@ class OverlayTests(unittest.TestCase):
 
                 driver.runtime.contacts.position.return_value = (0, 0)
                 driver.process_touch_frame(2)
-                self.assert_selection(1)
+                self.assert_confirmed(1)
                 driver.flush_metadata()
-                self.assert_selection(1)
+                self.assert_confirmed(1)
                 self.assertEqual(self.canvas.title, title)
 
                 driver.runtime.contacts.position.return_value = (60, 60)
                 driver.process_touch_frame(3)
-                self.assert_selection(1)
+                self.assert_confirmed(1)
                 driver.runtime.contacts.position.return_value = (-60, 60)
                 driver.process_touch_frame(4)
-                self.assert_selection(1)
+                self.assert_confirmed(1)
                 driver.flush_metadata()
-                self.assert_selection(1)
+                self.assert_confirmed(1)
                 self.assertEqual(self.canvas.title, "Rotation feedback")
 
                 driver.runtime.contacts.touching = False
                 driver.process_touch_frame(5)
-                self.assert_selection(1)
+                self.assert_confirmed(1)
                 # A committed profile resets the gesture before publication.
                 driver.runtime.gesture.reset()
                 driver.publish_runtime_snapshot(driver.runtime.current)
@@ -236,25 +252,48 @@ class OverlayTests(unittest.TestCase):
                     # Even a confirmed function and pending metadata are reset.
                     driver.runtime.contacts.position.return_value = (0, 0)
                     driver.process_touch_frame(2)
-                    self.assert_selection(1)
+                    self.assert_confirmed(1)
                 driver.finish_gesture(3, cancelled=cancelled)
                 self.assert_selection(None)
                 driver.flush_metadata()
                 self.assert_selection(None)
 
-    def test_wrapping_preserves_readable_labels_and_elides_only_overflow(self):
-        font = QFont()
-        font.setPixelSize(11)
-        metrics = QFontMetricsF(font)
-        for text in ("Volume Preview", "Brightness", "\U0001d11e Musical notation"):
-            width = max(metrics.horizontalAdvance(word) for word in text.split()) + 1
-            lines = label_lines(text, font, width, maximum=3)
-            self.assertEqual(" ".join(lines), text)
-            self.assertTrue(all(metrics.horizontalAdvance(line) <= width for line in lines))
-        lines = label_lines("A very long function name with many more words than fit", font, 55)
-        self.assertEqual(len(lines), 2)
-        self.assertTrue(lines[-1].endswith("\u2026"))
-        self.assertTrue(all(metrics.horizontalAdvance(line) <= 55 for line in lines))
+    def test_datagrams_are_whole_json_objects_with_nested_lists(self):
+        payload = {"titles": [f"Function with a long name {index}" for index in range(40)], "selected_index": 3,
+                   "group": {"title": "Media", "items": ["Volume", "Seek"], "icons": [None, None], "index": -1}}
+        datagram = (json.dumps(payload) + "\n").encode()
+        self.assertGreater(len(datagram), 1024, "longer than the old 1024-byte read")
+        self.assertEqual(parse_feedback(datagram), payload)
+        self.assertIsNone(parse_feedback(b'{"title": "cut'))
+        self.assertIsNone(parse_feedback(b"[1, 2]"))
+
+    def test_group_list_widens_the_window_and_appearance_changes_the_skin(self):
+        canvas = OverlayCanvas(show_list=True)
+        self.addCleanup(canvas.deleteLater)
+        canvas.set_feedback({"titles": ["Media", "Zoom"], "selected_index": 0, "title": "Volume",
+                             "group": {"title": "Media", "items": ["Volume", "Seek"], "icons": [], "index": 0}})
+        self.assertGreater(canvas.width(), BOX_WIDTH)
+        canvas.set_feedback({"group": None, "title": None})
+        self.assertEqual(canvas.width(), BOX_WIDTH)
+        classic = resolve_skin(builtin_skins(), "classic")
+        canvas.set_feedback({"appearance": {"skin": skin_payload(classic), "position": "top", "scale": 1}})
+        self.assertEqual(canvas.skin, classic)
+        # A packet without appearance keeps the skin.
+        canvas.set_feedback({"title": "Zoom"})
+        self.assertEqual(canvas.skin["menu"], "segments")
+
+    def test_layer_shell_is_tried_on_wayland_except_gnome_and_preloaded_once(self):
+        self.assertTrue(wants_layer_shell({"WAYLAND_DISPLAY": "wayland-1", "XDG_CURRENT_DESKTOP": "niri"}))
+        self.assertFalse(wants_layer_shell({"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "ubuntu:GNOME"}))
+        self.assertFalse(wants_layer_shell({"DISPLAY": ":0", "XDG_CURRENT_DESKTOP": "KDE"}))
+        self.assertFalse(wants_layer_shell({"WAYLAND_DISPLAY": "wayland-1", "DIALPAD_OVERLAY": "qt"}))
+        argv, environment = preload_command({"LD_PRELOAD": "libother.so"}, "libgtk4-layer-shell.so.0", ["ui"])
+        self.assertEqual(environment["LD_PRELOAD"], "libgtk4-layer-shell.so.0 libother.so")
+        self.assertIsNone(preload_command(environment, "libgtk4-layer-shell.so.0", argv), "never twice")
+        self.assertIsNone(preload_command({}, None, ["ui"]), "nothing to preload")
+        restored = without_preload(environment)
+        self.assertEqual(restored["LD_PRELOAD"], "libother.so")
+        self.assertNotIn(PRELOADED, restored)
 
     def test_center_feedback_preserves_numeric_value_but_clears_gesture_progress(self):
         self.canvas.set_feedback({"value": "42", "unit": "%", "value_show_only_progress": False})
@@ -288,7 +327,7 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(preview.canvas.titles, ["", "Scroll preview", None, None])
         self.assertEqual(preview.canvas.icons, [None, str(self.root / "missing.svg"), None, None])
         self.assertIsNone(preview.canvas.value)
-        self.assertEqual(image.pixelColor(191, 191), preview.canvas.background)
+        self.assertEqual(image.pixelColor(2, 2), preview.canvas.background)
 
 
 if __name__ == "__main__":

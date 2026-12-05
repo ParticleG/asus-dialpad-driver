@@ -56,6 +56,7 @@ from dialpad_gesture import (
     MT_TOOL_PALM, CalibrationSession, scroll_acceleration_multiplier, select_dial_touch, slice_index,
 )
 from dialpad_passthrough import TouchpadPassthrough
+from dialpad_skins import DEFAULT_SKIN, load_skins, resolve_skin, skin_payload
 from dialpad_runtime import (
     CONTACT_KEYS, CandidateError, Geometry, PreparedLayout, RuntimeOwner,
     action_capabilities, matching_action, source_status,
@@ -345,6 +346,15 @@ CONFIG_TOP_RIGHT_ICON_COACTIVATOR_KEY = "top_right_icon_coactivator_key"
 CONFIG_TOP_RIGHT_ICON_COACTIVATOR_KEY_DEFAULT = ""  # Empty means no co-activator required
 CONFIG_SOCKET_SEND_PROGRESS_ABOVE_TRESHOLD = "socket_send_progress_above_treshold"
 CONFIG_SOCKET_SEND_PROGRESS_ABOVE_TRESHOLD_DEFAULT = 120
+# The floating overlay: a skin id (dialpad_skins.json or <config_dir>/skins/),
+# where it sits and its size relative to the skin's 364-pixel dial.
+CONFIG_SKIN = "skin"
+CONFIG_SKIN_DEFAULT = DEFAULT_SKIN
+CONFIG_OVERLAY_POSITION = "overlay_position"
+CONFIG_OVERLAY_POSITION_DEFAULT = "center"
+OVERLAY_POSITIONS = ("center", "top", "bottom")
+CONFIG_OVERLAY_SCALE = "overlay_scale"
+CONFIG_OVERLAY_SCALE_DEFAULT = 0.75
 
 config_file_path = os.path.join(config_file_dir, CONFIG_FILE_NAME)
 config = configparser.ConfigParser(interpolation=None)
@@ -360,6 +370,9 @@ CONFIG_DEFAULTS = {
     CONFIG_SUPPRESS_APP_SPECIFICS_SHORTCUTS: CONFIG_SUPPRESS_APP_SPECIFICS_SHORTCUTS_DEFAULT,
     CONFIG_TOP_RIGHT_ICON_COACTIVATOR_KEY: CONFIG_TOP_RIGHT_ICON_COACTIVATOR_KEY_DEFAULT,
     CONFIG_SOCKET_SEND_PROGRESS_ABOVE_TRESHOLD: CONFIG_SOCKET_SEND_PROGRESS_ABOVE_TRESHOLD_DEFAULT,
+    CONFIG_SKIN: CONFIG_SKIN_DEFAULT,
+    CONFIG_OVERLAY_POSITION: CONFIG_OVERLAY_POSITION_DEFAULT,
+    CONFIG_OVERLAY_SCALE: CONFIG_OVERLAY_SCALE_DEFAULT,
 }
 
 # libevdev.events() is nonblocking only if the actual input fd is nonblocking.
@@ -438,9 +451,19 @@ def parse_settings(parser):
         "suppress": boolean(CONFIG_SUPPRESS_APP_SPECIFICS_SHORTCUTS),
         "coactivator_names": tuple(raw(CONFIG_TOP_RIGHT_ICON_COACTIVATOR_KEY).split()),
         "progress_threshold": number(CONFIG_SOCKET_SEND_PROGRESS_ABOVE_TRESHOLD),
+        # Sent to the overlay: the resolved skin, so it reads no configuration.
+        "appearance": {
+            "skin": skin_payload(resolve_skin(load_skins(config_file_dir), raw(CONFIG_SKIN).strip())),
+            "position": raw(CONFIG_OVERLAY_POSITION).strip(),
+            "scale": number(CONFIG_OVERLAY_SCALE),
+        },
     }
     if settings["slices"] < 1 or settings["threshold"] <= 0:
         raise ValueError("slices_minimum_count and default_treshold must be positive")
+    if settings["appearance"]["position"] not in OVERLAY_POSITIONS:
+        raise ValueError(f"Invalid [main].{CONFIG_OVERLAY_POSITION}: expected one of {', '.join(OVERLAY_POSITIONS)}")
+    if not 0.25 <= settings["appearance"]["scale"] <= 3:
+        raise ValueError(f"Invalid [main].{CONFIG_OVERLAY_SCALE}: expected 0.25 to 3")
     return settings
 
 
@@ -605,7 +628,8 @@ def publish_runtime_snapshot(snapshot):
     load_all_config_values(snapshot.prepared.settings)
     if socket_enabled:
         send_to_socket({"titles": multi_app_mode_titles, "icons": multi_app_mode_icons,
-                        "title": None, "selected_index": None, "value": None, "group": None})
+                        "title": None, "selected_index": None, "value": None, "group": None,
+                        "active": False, "appearance": snapshot.prepared.settings.get("appearance")})
         request_ring_metadata(snapshot)
 
 def x11_active_window():
@@ -686,11 +710,15 @@ def activate_dialpad(persist=True):
     dialpad = True
 
     if socket_enabled:
-        send_to_socket({CONFIG_ENABLED: dialpad})
+        enabled = {CONFIG_ENABLED: dialpad}
+        if runtime is not None and runtime.current is not None:
+            # An overlay started after the driver has no skin yet.
+            enabled["appearance"] = runtime.current.prepared.settings.get("appearance")
+        send_to_socket(enabled)
 
         if multi_app_mode:
             send_to_socket({"titles": multi_app_mode_titles, "icons": multi_app_mode_icons,
-                            "title": None, "selected_index": None, "group": None})
+                            "title": None, "selected_index": None, "group": None, "active": False})
 
 def deactivate_dialpad(persist=True):
     global dialpad
@@ -788,7 +816,7 @@ def request_ring_metadata(snapshot):
                 if entry.get("icons") and entry.get("value_query"):
                     icons[index] = entry["icons"].get(get_current_value(entry), icons[index])
         return {"titles": list(titles), "icons": icons, "title": None, "selected_index": None,
-                "group": None}
+                "group": None, "active": False}
     runtime.request_metadata(query)
 
 
@@ -837,7 +865,7 @@ def gesture_feedback(gesture, snapshot=None):
     selected_index = (snapshot.function_names.index(gesture.selected_function)
                       if gesture.selected_function is not None else None)
     return {"selected_index": selected_index, "title": gesture.display_title,
-            "group": group_feedback(gesture, snapshot)}
+            "group": group_feedback(gesture, snapshot), "active": gesture.center_activated}
 
 
 def highlight_group_entry(gesture, snapshot):
@@ -892,6 +920,9 @@ def center_action(gesture, pressed, now):
                 highlight_group_entry(gesture, snapshot)
             else:
                 gesture.display_title = selected.get("title", gesture.selected_function)
+        if socket_enabled:
+            # The mode changed (gauge, list or menu): show it before any value query returns.
+            send_to_socket(gesture_feedback(gesture))
         request_action_metadata(shortcut, active_function(gesture), gesture_feedback(gesture))
     else:
         gesture.display_title = shortcut.get("title", gesture.display_title)
@@ -940,7 +971,7 @@ def finish_gesture(now, cancelled=False):
             else:
                 send_to_socket({"titles": list(snapshot.function_titles),
                                 "icons": list(multi_app_mode_icons), "title": None,
-                                "selected_index": None, "group": None})
+                                "selected_index": None, "group": None, "active": False})
                 request_ring_metadata(snapshot)
     finally:
         gesture.release_pending = False
@@ -1279,6 +1310,7 @@ def check_config_values_changes():
     roots |= {root.resolve() for root in roots}
     config_roots = {Path(config_file_dir), Path(config_file_dir).resolve()}
     layout_dirs = {root / "layouts" for root in roots}
+    skin_dirs = {root / "skins" for root in config_roots}
     watched = {}
     source_targets = set()
     mask = (IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_CREATE | IN_DELETE |
@@ -1302,6 +1334,8 @@ def check_config_values_changes():
             if path:
                 relevant |= name == CONFIG_FILE_NAME and path.parent in config_roots
                 relevant |= path in roots or path in layout_dirs
+                # Any skin file can be the selected skin's base.
+                relevant |= path in skin_dirs or path.parent in skin_dirs
                 relevant |= path in source_targets or path.resolve() in source_targets
                 search_dirs = layout_dirs | {item.resolve() for item in layout_dirs}
                 if path.parent in search_dirs:
@@ -1325,7 +1359,7 @@ def check_config_values_changes():
             pass
         changed = targets != source_targets
         source_targets = targets
-        directories = roots | layout_dirs | {root.parent for root in roots}
+        directories = roots | layout_dirs | skin_dirs | {root.parent for root in roots}
         directories |= {target.parent for target in targets}
         desired = set()
         for directory in directories:

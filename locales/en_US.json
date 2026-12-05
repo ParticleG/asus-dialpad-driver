@@ -526,5 +526,12 @@
       "convert_body": "{path}\n\nThis will execute arbitrary Python as your user, including imports and side effects. Failure cannot undo those effects. Only proceed if you trust this file and its imports. The result becomes an unsaved JSON copy; the original remains unchanged. This does not enable dynamic Python in the driver.",
       "convert_failed_title": "Trusted conversion failed"
     }
+  },
+  "overlay": {
+    "dialpad": "DialPad",
+    "choose": "Choose a function",
+    "release": "Release to select",
+    "list": "Turn to move, centre to choose",
+    "back": "Back"
   }
 }

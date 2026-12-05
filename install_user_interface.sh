@@ -26,8 +26,12 @@ fi
 
 if [[ "$USER_INTERFACE" == 1 ]]; then
     dialpad_install_qt_dependencies || exit 1
-    install -m 644 -- "$DIALPAD_SOURCE_DIR/dialpad_ui.py" \
-        "$DIALPAD_SOURCE_DIR/dialpad_overlay.py" "$INSTALL_DIR_PATH/" || exit 1
+    install -m 644 -- "$DIALPAD_SOURCE_DIR/dialpad_ui.py" "$DIALPAD_SOURCE_DIR/dialpad_overlay.py" \
+        "$DIALPAD_SOURCE_DIR/dialpad_overlay_gtk.py" "$DIALPAD_SOURCE_DIR/dialpad_painter.py" \
+        "$DIALPAD_SOURCE_DIR/dialpad_i18n.py" "$INSTALL_DIR_PATH/" || exit 1
+    # The overlay's texts follow the manager's language.
+    install -d -- "$INSTALL_DIR_PATH/locales" || exit 1
+    install -m 644 -- "$DIALPAD_SOURCE_DIR"/locales/{en_US,zh_CN,zh_TW}.json "$INSTALL_DIR_PATH/locales/" || exit 1
     dialpad_config_cli config-set socket_enabled 1 || exit 1
 elif [[ -n "$CURRENT_USER_INTERFACE" ]]; then
     # This is an explicit overlay choice, never a side effect of manager installation.

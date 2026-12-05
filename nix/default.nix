@@ -43,7 +43,7 @@ python3Packages.buildPythonPackage {
     xlib
     xcffib
   ] ++ lib.optional waylandSupport pywayland
-    ++ lib.optional layoutManagerSupport pyside6;
+    ++ lib.optionals layoutManagerSupport [ pyside6 pycairo ];
 
   nativeBuildInputs = lib.optional layoutManagerSupport qt6.wrapQtAppsHook;
   dontWrapQtApps = true;
@@ -64,8 +64,8 @@ python3Packages.buildPythonPackage {
     mkdir -p "$data/layouts" "$out/bin"
     install -m755 dialpad.py "$data/dialpad.py"
     install -m644 dialpad_layout.py dialpad_layout_linux.py dialpad_runtime.py dialpad_desktop.py \
-      dialpad_gesture.py dialpad_passthrough.py \
-      dialpad_events.json bundled-layouts.json "$data/"
+      dialpad_gesture.py dialpad_passthrough.py dialpad_skins.py dialpad_icons.py \
+      dialpad_skins.json dialpad_events.json bundled-layouts.json "$data/"
     for layout in layouts/*.py layouts/*.json; do
       [ ! -f "$layout" ] || install -m644 "$layout" "$data/layouts/"
     done
@@ -87,7 +87,7 @@ EOF
 
     ${lib.optionalString layoutManagerSupport ''
       install -m644 dialpad_layout_manager.py dialpad_layout_editor.py dialpad_overlay.py \
-        dialpad_help.py dialpad_i18n.py "$data/"
+        dialpad_painter.py dialpad_help.py dialpad_i18n.py "$data/"
       mkdir -p "$data/locales"
       install -m644 locales/en_US.json locales/zh_CN.json locales/zh_TW.json "$data/locales/"
       cat > "$out/bin/asus-dialpad-layout-manager" <<EOF

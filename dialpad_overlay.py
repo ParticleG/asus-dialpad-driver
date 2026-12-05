@@ -1,228 +1,129 @@
-"""Optional Qt rendering shared by the floating overlay and static editor preview.
+"""Optional Qt host of the shared Cairo overlay painter.
 
-This module only paints supplied feedback and reads local icon assets. It does
-not bind sockets, import the driver, or evaluate commands or display queries.
+Used by the Qt floating overlay and the manager's static previews. It paints
+supplied feedback and reads local icon assets only; it does not bind sockets,
+import the driver, or evaluate commands or display queries.
 """
 from __future__ import annotations
 
 import math
 import os
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import (
-    QColor, QFont, QFontMetricsF, QIcon, QPainter, QPainterPath, QPen,
-    QTextLayout, QTextOption,
-)
+import cairo
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter
 from PySide6.QtWidgets import QWidget
 
+from dialpad_painter import LIST_MARGIN, PAINTED_D, OverlayState, list_size, paint_dial, paint_list
+from dialpad_skins import builtin_skins, DEFAULT_SKIN, resolve_skin, skin_from_payload
+
+# The dial's square in the window, in logical pixels.
 BOX_WIDTH = 275
 BOX_HEIGHT = 275
-COLOR_PROGRESS = QColor("#a5988a")
-COLOR_OUTER_BG = QColor("#0e131b")
-COLOR_CENTER_BG = QColor("#212535")
-COLOR_CENTER_FONT = QColor("#b9bab9")
+DIAL_SCALE = BOX_WIDTH / PAINTED_D
 
 
-def label_lines(text, font, width, maximum=2):
-    """Wrap complete words where possible, eliding only the last visible line."""
-    text = " ".join(str(text).split())
-    if not text or width <= 0 or maximum <= 0:
-        return []
-    layout = QTextLayout(text, font)
-    option = QTextOption()
-    # QTextLine offsets count UTF-16 code units, not Python code points.
-    encoded = text.encode("utf-16-le")
-    option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
-    layout.setTextOption(option)
-    metrics = QFontMetricsF(font)
-    lines = []
-    layout.beginLayout()
-    for index in range(maximum):
-        line = layout.createLine()
-        if not line.isValid():
-            break
-        line.setLineWidth(width)
-        start = line.textStart() * 2
-        if index == maximum - 1:
-            remainder = encoded[start:].decode("utf-16-le").strip()
-            lines.append(metrics.elidedText(remainder, Qt.TextElideMode.ElideRight, width))
-        else:
-            end = start + line.textLength() * 2
-            lines.append(encoded[start:end].decode("utf-16-le").strip())
-    layout.endLayout()
-    return lines
-
-
-def ring_sector(outer, center, start, span):
-    path = QPainterPath()
-    path.moveTo(outer.center())
-    path.arcTo(outer, start, span)
-    path.closeSubpath()
-    hole = QPainterPath()
-    hole.addEllipse(center)
-    return path.subtracted(hole)
+def draw_qt_icon(cr, name, x, y, size, color):
+    """Paint a local or themed icon recoloured with ``color``; False if there is none."""
+    if not name:
+        return False
+    if os.path.isfile(name):
+        icon = QIcon(name)
+    elif os.path.isabs(name) or "/" in name or "\\" in name:
+        return False
+    else:
+        icon = QIcon.fromTheme(name)
+    if icon.isNull():
+        return False
+    pixels = max(1, math.ceil(abs(cr.user_to_device_distance(size, 0)[0])))
+    image = icon.pixmap(QSize(pixels, pixels)).toImage()
+    if image.isNull():
+        return False
+    image = image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+    # QImage's premultiplied ARGB32 has Cairo's native-endian ARGB32 layout.
+    data = bytearray(image.constBits())
+    mask = cairo.ImageSurface.create_for_data(data, cairo.FORMAT_ARGB32, image.width(), image.height(),
+                                              image.bytesPerLine())
+    cr.save()
+    cr.translate(x, y)
+    cr.scale(size / image.width(), size / image.height())
+    cr.set_source_rgba(*color)
+    cr.mask_surface(mask, 0, 0)
+    cr.restore()
+    return True
 
 
 class OverlayCanvas(QWidget):
-    """The real 275-by-275 overlay surface, without transport or window policy."""
+    """The dial (and, with ``show_list``, a group's list beside it), without
+    transport or window policy. Feedback attributes mirror ``OverlayState``."""
 
-    def __init__(self, parent=None, *, background=Qt.GlobalColor.transparent):
+    def __init__(self, parent=None, *, background=Qt.GlobalColor.transparent, show_list=False):
         super().__init__(parent)
-        self.setFixedSize(BOX_WIDTH, BOX_HEIGHT)
+        self.state = OverlayState()
+        self.skin = resolve_skin(builtin_skins(), DEFAULT_SKIN)
+        self.labels = None
+        self.background = QColor(background)
+        self.show_list = show_list
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.background = background
-        self.enabled = True
-        self.title = None
-        self.titles = []
-        self.icons = []
-        self.selected_index = None
-        self.center_pressed = False
-        self.value = None
-        self.value_angle_start = None
-        self.unit = None
-        self.value_show_only_progress = True
+        self._resize()
+
+    @property
+    def enabled(self):
+        return self.state.enabled
+
+    @enabled.setter
+    def enabled(self, value):
+        self.state.enabled = bool(value)
 
     def set_feedback(self, payload):
         """Apply feedback, retaining ring structure and identity on partial packets."""
-        if payload.get("enabled") is not None:
-            self.enabled = payload["enabled"]
-        value = payload.get("value")
-        if payload.get("input") == "center":
-            self.center_pressed = value
-            if self.value_show_only_progress is True:
-                self.value = None
-                self.value_angle_start = None
-                self.unit = None
-        else:
-            self.center_pressed = False
-            self.value = value
-            self.value_angle_start = payload.get("value_angle_start")
-            self.unit = payload.get("unit")
-        self.value_show_only_progress = payload.get("value_show_only_progress")
-        if "selected_index" in payload:
-            self.selected_index = payload["selected_index"]
-        titles = payload.get("titles")
-        if isinstance(titles, list):
-            self.titles = titles
-        icons = payload.get("icons")
-        if isinstance(icons, list):
-            self.icons = icons
-        self.title = payload.get("title")
-        self.setToolTip("\n".join(title for title in self.titles if title))
+        self.state.apply(payload)
+        appearance = payload.get("appearance")
+        if isinstance(appearance, dict):
+            self.skin = skin_from_payload(appearance.get("skin"))
+        self.setToolTip("\n".join(title for title in self.state.titles if title))
+        self._resize()
         self.update()
 
-    def _draw_label(self, painter, rect, text, color, *, size=11, maximum=2):
-        font = QFont(self.font())
-        font.setPixelSize(size)
-        metrics = QFontMetricsF(font)
-        lines = label_lines(text, font, rect.width(), min(maximum, int(rect.height() / metrics.height())))
-        painter.setFont(font)
-        painter.setPen(color)
-        y = rect.center().y() - len(lines) * metrics.height() / 2
-        for line in lines:
-            line_rect = QRectF(rect.x(), y, rect.width(), metrics.height())
-            painter.drawText(line_rect, Qt.AlignmentFlag.AlignCenter, line)
-            y += metrics.height()
-
-    def _draw_icon(self, painter, name, rect, color):
-        if not name:
-            return False
-        if os.path.isfile(name):
-            icon = QIcon(name)
-        elif os.path.isabs(name) or "/" in name or "\\" in name:
-            return False
-        else:
-            icon = QIcon.fromTheme(name)
-        if icon.isNull():
-            return False
-        size = max(1, round(rect.width()))
-        pixmap = icon.pixmap(QSize(size, size), self.devicePixelRatioF())
-        if pixmap.isNull():
-            return False
-        # Tint the isolated icon, never the already-painted ring/background.
-        image = pixmap.toImage()
-        tint = QPainter(image)
-        tint.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
-        tint.fillRect(image.rect(), color)
-        tint.end()
-        destination = QRectF(0, 0, pixmap.width() / pixmap.devicePixelRatio(),
-                             pixmap.height() / pixmap.devicePixelRatio())
-        destination.moveCenter(rect.center())
-        painter.drawImage(destination, image)
-        return True
+    def _resize(self):
+        width = BOX_WIDTH
+        if self.show_list:
+            size = list_size(self.state)
+            if size is not None:
+                width += round((size[0] - LIST_MARGIN) * DIAL_SCALE)
+        self.setFixedSize(width, BOX_HEIGHT)
 
     def paintEvent(self, event):
+        ratio = self.devicePixelRatioF()
+        width, height = math.ceil(self.width() * ratio), math.ceil(self.height() * ratio)
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
+        surface.set_device_scale(ratio, ratio)
+        cr = cairo.Context(surface)
+        if self.background.alpha():
+            cr.set_source_rgba(self.background.redF(), self.background.greenF(), self.background.blueF(),
+                               self.background.alphaF())
+            cr.paint()
+        paint_dial(cr, self.state, self.skin, 0, 0, BOX_WIDTH, draw_qt_icon, self.labels)
+        if self.show_list:
+            size = list_size(self.state)
+            if size is not None:
+                top = max(0, (BOX_HEIGHT - size[1] * DIAL_SCALE) / 2)
+                paint_list(cr, self.state, self.skin, BOX_WIDTH - LIST_MARGIN * DIAL_SCALE, top, DIAL_SCALE,
+                           draw_qt_icon, self.labels)
+        surface.flush()
+        image = QImage(surface.get_data(), width, height, surface.get_stride(),
+                       QImage.Format.Format_ARGB32_Premultiplied)
+        image.setDevicePixelRatio(ratio)
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-        painter.fillRect(self.rect(), self.background)
-        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
-        if not self.enabled:
-            return
+        painter.drawImage(0, 0, image)
+        painter.end()
 
-        diameter = min(self.width(), self.height()) - 92
-        outer = QRectF(0, 0, diameter, diameter)
-        outer.moveCenter(QRectF(self.rect()).center())
-        center = QRectF(0, 0, diameter * 9 / 14, diameter * 9 / 14)
-        center.moveCenter(outer.center())
-        painter.setPen(QPen(COLOR_OUTER_BG, 1))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawEllipse(outer)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(COLOR_PROGRESS if self.center_pressed else COLOR_CENTER_BG)
-        painter.drawEllipse(center)
 
-        if self.value is not None:
-            try:
-                progress = float(self.value)
-            except ValueError:
-                progress = 0.0
-            progress = max(min(progress, 100.0), -100.0)
-            start = 90 - self.value_angle_start if self.value_angle_start is not None else 0
-            painter.setBrush(COLOR_PROGRESS)
-            painter.drawPath(ring_sector(outer, center, start, -360 * progress / 100))
+def _state_property(name):
+    return property(lambda self: getattr(self.state, name), doc=f"OverlayState.{name}")
 
-        count = max(len(self.titles), len(self.icons))
-        for index in range(count):
-            span = 360 / count
-            angle = math.radians((index + .5) * span - 90)
-            active = index == self.selected_index
-            painter.setPen(QPen(COLOR_OUTER_BG, 1))
-            painter.setBrush(COLOR_PROGRESS if active else Qt.BrushStyle.NoBrush)
-            painter.drawPath(ring_sector(outer, center, 90 - index * span, -span))
 
-            icon_radius = (outer.width() + center.width()) / 4
-            icon_size = min(22, 2 * icon_radius * math.sin(math.pi / max(2, count)) * .7)
-            icon_rect = QRectF(0, 0, icon_size, icon_size)
-            icon_rect.moveCenter(outer.center() + QPointF(math.cos(angle), math.sin(angle)) * icon_radius)
-            icon = self.icons[index] if index < len(self.icons) else None
-            if self._draw_icon(painter, icon, icon_rect, COLOR_CENTER_BG if active else COLOR_CENTER_FONT):
-                continue
-
-            title = self.titles[index] if index < len(self.titles) else None
-            if not title:
-                continue
-            # Outside labels have room for two lines, but stay inside the window
-            # and within the neighboring slice's chord. Icons share slice angles.
-            radius = outer.width() / 2 + 16
-            position = outer.center() + QPointF(math.cos(angle), math.sin(angle)) * radius
-            width = min(94, 2 * radius * math.sin(math.pi / max(2, count)) - 8,
-                        2 * (min(position.x(), self.width() - position.x()) - 6))
-            height = min(32, 2 * (min(position.y(), self.height() - position.y()) - 4))
-            rect = QRectF(0, 0, max(1, width), max(1, height))
-            rect.moveCenter(position)
-            # Labels sit outside the highlighted wedge, so retain readable color.
-            self._draw_label(painter, rect, title, COLOR_CENTER_FONT)
-
-        color = COLOR_CENTER_BG if self.center_pressed else COLOR_CENTER_FONT
-        show_value = self.value is not None and self.value_show_only_progress is not True
-        title_rect = QRectF(center.x() + center.width() * .1, center.center().y() - 20,
-                            center.width() * .8, 40)
-        if show_value:
-            title_rect.translate(0, -10)
-        if self.title:
-            self._draw_label(painter, title_rect, self.title, color, size=13)
-        if show_value:
-            value_rect = QRectF(title_rect.x(), center.center().y() + 12, title_rect.width(), 22)
-            value = str(self.value) + (str(self.unit) if self.unit is not None else "")
-            self._draw_label(painter, value_rect, value, color, size=13, maximum=1)
+for _name in ("title", "titles", "icons", "selected_index", "center_pressed", "value",
+              "value_angle_start", "unit", "group", "active"):
+    setattr(OverlayCanvas, _name, _state_property(_name))

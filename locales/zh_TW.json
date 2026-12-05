@@ -526,5 +526,12 @@
       "convert_body": "{path}\n\n這會以你的使用者身分執行任意 Python，包括匯入與副作用。失敗後無法復原這些影響。僅當你信任此檔案及其匯入項目時才繼續。結果會成為未儲存的 JSON 副本；原始檔案維持不變。這不會在驅動程式中啟用動態 Python。",
       "convert_failed_title": "受信任的轉換失敗"
     }
+  },
+  "overlay": {
+    "dialpad": "DialPad",
+    "choose": "選擇一個功能",
+    "release": "放開以選取",
+    "list": "旋轉移動，按中心選取",
+    "back": "返回"
   }
 }

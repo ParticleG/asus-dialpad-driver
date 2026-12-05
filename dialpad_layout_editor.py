@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from dialpad_help import attach_help, help_button, show_context_help, with_help
-from dialpad_i18n import tr
+from dialpad_i18n import overlay_labels, tr
 from dialpad_layout import dumps_layout, event_names, normalize_document, parse_json
 from dialpad_overlay import BOX_HEIGHT, BOX_WIDTH, OverlayCanvas
 
@@ -700,6 +700,7 @@ class RingPreview(QWidget):
         caption_row.addWidget(help_button("functions", self))
         layout.addLayout(caption_row)
         self.canvas = OverlayCanvas(self, background=QColor("#30343b"))
+        self.canvas.labels = overlay_labels()
         attach_help(self.canvas, "functions")
         layout.addWidget(self.canvas, 0, Qt.AlignmentFlag.AlignHCenter)
         self.note = QLabel(self)

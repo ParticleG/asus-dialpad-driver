@@ -51,7 +51,8 @@ dialpad_owned_directory() {
 
 dialpad_install_backend() {
     local file
-    for file in dialpad_layout.py dialpad_layout_linux.py dialpad_events.json bundled-layouts.json; do
+    for file in dialpad_layout.py dialpad_layout_linux.py dialpad_events.json bundled-layouts.json \
+            dialpad_skins.py dialpad_skins.json dialpad_icons.py; do
         if [[ ! -f "$DIALPAD_SOURCE_DIR/$file" ]]; then
             echo "Missing required installation file: $file" >&2
             return 1
@@ -61,7 +62,8 @@ dialpad_install_backend() {
     dialpad_owned_directory "$INSTALL_DIR_PATH/layouts" || return
     dialpad_owned_directory "$CONFIG_FILE_DIR_PATH" || return
     dialpad_owned_directory "$CONFIG_FILE_DIR_PATH/layouts" || return
-    for file in dialpad_layout.py dialpad_layout_linux.py dialpad_events.json bundled-layouts.json; do
+    for file in dialpad_layout.py dialpad_layout_linux.py dialpad_events.json bundled-layouts.json \
+            dialpad_skins.py dialpad_skins.json dialpad_icons.py; do
         install -m 644 -- "$DIALPAD_SOURCE_DIR/$file" "$INSTALL_DIR_PATH/$file" || return
     done
     "$PYTHON" - "$DIALPAD_SOURCE_DIR/layouts" "$INSTALL_DIR_PATH/layouts" <<'PY'
@@ -251,7 +253,8 @@ def remove(path, preserve_config=True):
 
 for name in (
     'dialpad.py', 'dialpad_runtime.py', 'dialpad_desktop.py', 'dialpad_gesture.py',
-    'dialpad_passthrough.py',
+    'dialpad_passthrough.py', 'dialpad_skins.py', 'dialpad_skins.json', 'dialpad_icons.py',
+    'dialpad_painter.py', 'dialpad_overlay_gtk.py',
     'dialpad_layout.py', 'dialpad_layout_linux.py',
     'dialpad_layout_manager.py', 'dialpad_layout_editor.py', 'dialpad_ui.py',
     'dialpad_overlay.py', 'dialpad_help.py', 'dialpad_i18n.py',

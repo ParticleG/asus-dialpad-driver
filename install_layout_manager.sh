@@ -18,7 +18,7 @@ case "$RESPONSE" in
         dialpad_install_qt_dependencies || exit 1
         install -m 644 -- "$DIALPAD_SOURCE_DIR/dialpad_layout_manager.py" \
             "$DIALPAD_SOURCE_DIR/dialpad_layout_editor.py" \
-            "$DIALPAD_SOURCE_DIR/dialpad_overlay.py" \
+            "$DIALPAD_SOURCE_DIR/dialpad_overlay.py" "$DIALPAD_SOURCE_DIR/dialpad_painter.py" \
             "$DIALPAD_SOURCE_DIR/dialpad_help.py" \
             "$DIALPAD_SOURCE_DIR/dialpad_i18n.py" "$INSTALL_DIR_PATH/" || exit 1
         install -d -- "$INSTALL_DIR_PATH/locales" || exit 1
