@@ -37,6 +37,7 @@
 - Reject translated placeholders with incompatible format specifications or conversions, falling back to English; clean project-owned service and privileged artifacts from partial installs even when `dialpad.py` is missing.
 - Ask the compositor for the focused window before AT-SPI: niri, Hyprland and sway are found from the service's Wayland display without inherited `NIRI_SOCKET`/`SWAYSOCK`/`HYPRLAND_INSTANCE_SIGNATURE`; Plasma 6 pushes activations through a KWin script. Programs replaced by an update still match their installed path.
 - Change touchpad send-events with the first method that works on the current desktop (gsettings only in GNOME); `synclient` no longer inverts the requested state and `xinput` runs once.
+- Follow one finger on the dial: palms and other contacts no longer steal or feed it, lifting the followed finger releases the gesture, and a touch that started outside the ring never turns the dial. Rotation adds hysteresis, debounce and speed-based acceleration of relative (scroll) events, ported from Turnpad.
 - Keep upstream's dropped-event recovery semantics in the runtime owner: a contact that was down while frames were lost is ignored until it lifts, so an interrupted gesture cannot run its release action.
 - Remove the hidraw udev rule under the name the installer creates, and treat it as an owned artifact during partial-install removal.
 

@@ -52,6 +52,7 @@ from dialpad_desktop import (
     compositor_backends, kwin_script_path, plasma5_backend, send_events_methods,
     uses_gnome_input_sources,
 )
+from dialpad_gesture import scroll_acceleration_multiplier, select_dial_touch, slice_index
 from dialpad_runtime import (
     CONTACT_KEYS, CandidateError, Geometry, PreparedLayout, RuntimeOwner,
     action_capabilities, matching_action, source_status,
@@ -617,21 +618,22 @@ touchpad_send_events = None
 gsettings_read_failed = False
 
 
-def emulate_shortcuts(shortcuts, touch_input, pressed, held_modifiers, duration_held=0):
+def emulate_shortcuts(shortcuts, touch_input, pressed, held_modifiers, duration_held=0, scale=1):
     shortcut = matching_action(shortcuts, touch_input, pressed, held_modifiers, duration_held)
     if shortcut is None:
         return None
     if shortcut.get("key") is not None:
-        send_key_event(shortcut["key"], shortcut.get("event_values"))
+        send_key_event(shortcut["key"], shortcut.get("event_values"), scale)
     if shortcut.get("command"):
         execute_command(shortcut["command"])
     return shortcut
 
-def send_key_event(key_code, event_values=None):
+def send_key_event(key_code, event_values=None, scale=1):
     codes = key_code if isinstance(key_code, (list, tuple)) else (key_code,)
     try:
         if event_values is not None:
-            events = [InputEvent(code, value) for code, value in zip(codes, event_values)]
+            # Relative events (scrolling) grow with a fast spin; keys do not.
+            events = [InputEvent(code, value * scale) for code, value in zip(codes, event_values)]
             events.append(InputEvent(EV_SYN.SYN_REPORT, 0))
             runtime.output.send(events)
         else:
@@ -784,12 +786,12 @@ def center_action(gesture, pressed, now):
     return True
 
 
-def rotation_action(gesture, direction, pressed, now):
+def rotation_action(gesture, direction, pressed, now, scale=1):
     profile = gesture.snapshot.profile
     selected = profile.get(gesture.selected_function, {}) if gesture.selected_function else {}
     mapping = selected if gesture.center_activated else profile
     shortcut = emulate_shortcuts(mapping, direction, pressed, gesture_modifiers(gesture.snapshot),
-                                 now - gesture.started)
+                                 now - gesture.started, scale)
     if shortcut is not None:
         gesture.display_title = shortcut.get("title", selected.get("title",
                                     gesture.selected_function or gesture.display_title))
@@ -826,6 +828,14 @@ def finish_gesture(now, cancelled=False):
         gesture.release_pending = False
 
 
+def dial_claims(geometry, x, y):
+    """Contacts the DialPad owns from touch-down: the icon, and the ring while enabled."""
+    left, right, top, bottom = geometry.icon_bounds
+    if left <= x <= right and top <= y <= bottom:
+        return True
+    return bool(dialpad) and geometry.position(x, y)[0] <= geometry.radius
+
+
 def process_touch_frame(now):
     contacts, gesture = runtime.contacts, runtime.gesture
     if not contacts.synchronized or not contacts.frame_complete:
@@ -836,14 +846,23 @@ def process_touch_frame(now):
         return
     if contacts.awaiting_release:
         return
+    claimed_geometry = (gesture.snapshot if gesture.active else runtime.current).geometry
+    picked = select_dial_touch(contacts.touches(), gesture.touch_id,
+                               lambda x, y: dial_claims(claimed_geometry, x, y))
+    if gesture.active and (picked is None or picked[0] != gesture.touch_id):
+        # The followed finger lifted while other contacts stay down: release it
+        # now; the next dial touch starts on a following frame.
+        finish_gesture(now)
+        return
+    if picked is None:
+        return
     if not gesture.active:
         gesture.begin(runtime.current, now)
-    gesture.touch_x, gesture.touch_y = contacts.position()
-    if gesture.touch_x is None or gesture.touch_y is None:
-        return
+        gesture.touch_id = picked[0]
+    _, x, y = picked
+    gesture.touch_x, gesture.touch_y = x, y
     snapshot = gesture.snapshot
     geometry = snapshot.geometry
-    x, y = gesture.touch_x, gesture.touch_y
     left, right, top, bottom = geometry.icon_bounds
     inside_icon = left <= x <= right and top <= y <= bottom
     if inside_icon:
@@ -863,7 +882,7 @@ def process_touch_frame(now):
     distance, angle = geometry.position(x, y)
     if distance > geometry.radius or not dialpad:
         gesture.center_triggered = False
-        gesture.last_angle = None
+        gesture.rotation.reset()
         return
     if not gesture.tap_disabled:
         set_touchpad_prop_send_events(0)
@@ -873,7 +892,7 @@ def process_touch_frame(now):
             gesture.center_triggered = True
             gesture.center_entered = now
             gesture.center_immediate = False
-            gesture.last_angle = None
+            gesture.rotation.reset()
             if socket_enabled:
                 send_to_socket({"input": "center", "value": 1, **gesture_feedback(gesture)})
         if not gesture.center_immediate:
@@ -886,7 +905,7 @@ def process_touch_frame(now):
             send_to_socket({"input": "center", "value": 0, **gesture_feedback(gesture)})
 
     if any(snapshot.function_names) and not gesture.center_activated:
-        current_slice = int(angle // (360 / len(snapshot.function_names)))
+        current_slice = slice_index(angle, len(snapshot.function_names))
         if current_slice != gesture.last_slice:
             gesture.last_slice = current_slice
             gesture.selected_function = snapshot.function_names[current_slice]
@@ -898,33 +917,30 @@ def process_touch_frame(now):
                                 "icons": list(multi_app_mode_icons),
                                 **gesture_feedback(gesture)})
         return
-    if gesture.last_angle is None:
-        gesture.last_angle = gesture.angle_start = angle
-        gesture.angle_accumulator = 0
-        return
-    delta = (angle - gesture.last_angle + 180) % 360 - 180
-    gesture.last_angle = angle
-    gesture.angle_accumulator += delta
     selected = snapshot.profile.get(gesture.selected_function, {}) if gesture.selected_function else {}
-    direction = "clockwise" if gesture.angle_accumulator > 0 else "counterclockwise"
     mapping = selected if gesture.center_activated else snapshot.profile
     held_modifiers = gesture_modifiers(snapshot)
     held_for = now - gesture.started
+    direction = gesture.rotation.direction
     action = (matching_action(mapping, direction, True, held_modifiers, held_for) or
               matching_action(mapping, direction, False, held_modifiers, held_for))
     threshold = (action or {}).get("treshold", selected.get("treshold", default_treshold))
-    if socket_enabled and threshold >= socket_send_progress_above_treshold and delta:
-        send_to_socket({"value_angle_start": gesture.angle_start,
-                        "value": int(max(-100, min(100, gesture.angle_accumulator / threshold * 100))),
-                        **gesture_feedback(gesture), "value_show_only_progress": True})
-    if abs(gesture.angle_accumulator) >= threshold:
-        shortcut = rotation_action(gesture, direction, True, now)
-        if shortcut is None:
-            gesture.pending_rotation = direction
-        gesture.angle_accumulator = 0
-        if socket_enabled and threshold >= socket_send_progress_above_treshold:
-            send_to_socket({"value": 0, **gesture_feedback(gesture),
-                            "value_show_only_progress": True})
+    show_progress = socket_enabled and threshold >= socket_send_progress_above_treshold
+    previous_progress = gesture.rotation.progress(threshold)
+    crossed = gesture.rotation.update(angle, now, threshold)
+    if crossed is None:
+        progress = gesture.rotation.progress(threshold)
+        if show_progress and progress != previous_progress:
+            send_to_socket({"value_angle_start": gesture.rotation.start_angle, "value": progress,
+                            **gesture_feedback(gesture), "value_show_only_progress": True})
+        return
+    direction, degrees_per_second = crossed
+    shortcut = rotation_action(gesture, direction, True, now,
+                               scroll_acceleration_multiplier(degrees_per_second))
+    if shortcut is None:
+        gesture.pending_rotation = direction
+    if show_progress:
+        send_to_socket({"value": 0, **gesture_feedback(gesture), "value_show_only_progress": True})
 
 
 def synchronize_touchpad():
@@ -939,7 +955,7 @@ def synchronize_touchpad():
         code = getattr(EV_KEY, name, None)
         if code is not None and d_t.has(code):
             keys[name] = bool(d_t.value[code])
-    slots, positions = None, {}
+    slots, positions, tools = None, {}, {}
     if d_t.num_slots is not None:
         slots = {}
         for index, slot in enumerate(d_t.slots):
@@ -948,10 +964,12 @@ def synchronize_touchpad():
                 raise RuntimeError("Cannot prove multitouch contact state without tracking IDs")
             slots[index] = tracking_id
             positions[index] = [slot[EV_ABS.ABS_MT_POSITION_X], slot[EV_ABS.ABS_MT_POSITION_Y]]
+            if d_t.has(EV_ABS.ABS_MT_TOOL_TYPE):
+                tools[index] = slot[EV_ABS.ABS_MT_TOOL_TYPE]
     runtime.contacts.resynchronize(
         keys, slots, positions=positions, slot=d_t.current_slot,
         x=d_t.value[EV_ABS.ABS_X], y=d_t.value[EV_ABS.ABS_Y],
-        type_a=slots is None and d_t.has(EV_ABS.ABS_MT_POSITION_X),
+        type_a=slots is None and d_t.has(EV_ABS.ABS_MT_POSITION_X), tools=tools,
     )
 
 

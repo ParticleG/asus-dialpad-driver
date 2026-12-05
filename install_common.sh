@@ -250,7 +250,8 @@ def remove(path, preserve_config=True):
 
 
 for name in (
-    'dialpad.py', 'dialpad_runtime.py', 'dialpad_desktop.py', 'dialpad_layout.py', 'dialpad_layout_linux.py',
+    'dialpad.py', 'dialpad_runtime.py', 'dialpad_desktop.py', 'dialpad_gesture.py',
+    'dialpad_layout.py', 'dialpad_layout_linux.py',
     'dialpad_layout_manager.py', 'dialpad_layout_editor.py', 'dialpad_ui.py',
     'dialpad_overlay.py', 'dialpad_help.py', 'dialpad_i18n.py',
     'dialpad_events.json', '.env', '__pycache__',

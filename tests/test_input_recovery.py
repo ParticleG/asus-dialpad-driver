@@ -14,11 +14,13 @@ from unittest import mock
 
 from libevdev import EV_ABS, EV_KEY, EV_SYN, InputEvent, device
 
+from dialpad_gesture import scroll_acceleration_multiplier, select_dial_touch, slice_index
 from dialpad_runtime import CONTACT_KEYS, ContactState, Geometry, GestureState, matching_action
 
 SOURCE = Path(__file__).resolve().parents[1] / "dialpad.py"
 FUNCTIONS = {
     "synchronize_touchpad", "listen_touchpad_events", "process_touch_frame", "finish_gesture",
+    "dial_claims",
     "center_action", "rotation_action", "gesture_feedback", "gesture_modifiers",
     "listen_keyboard_events",
 }
@@ -131,7 +133,7 @@ class InputRecoveryTests(unittest.TestCase):
         self.executed = []
 
         def emulate_shortcuts(*args):
-            shortcut = matching_action(*args)
+            shortcut = matching_action(*args[:5])
             if shortcut is not None:
                 self.executed.append(shortcut)
             return shortcut
@@ -153,6 +155,8 @@ class InputRecoveryTests(unittest.TestCase):
             "disable_due_inactivity_time": 0, "default_treshold": 90,
             "socket_send_progress_above_treshold": 120,
             "emulate_shortcuts": emulate_shortcuts, "matching_action": matching_action,
+            "select_dial_touch": select_dial_touch, "slice_index": slice_index,
+            "scroll_acceleration_multiplier": scroll_acceleration_multiplier,
             "execute_command": mock.Mock(), "set_touchpad_prop_send_events": mock.Mock(),
             "request_action_metadata": mock.Mock(), "request_ring_metadata": mock.Mock(),
             "send_to_socket": mock.Mock(), "toggle_top_right_icon": mock.Mock(),

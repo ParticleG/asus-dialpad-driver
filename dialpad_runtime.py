@@ -9,12 +9,14 @@ Preparation, device creation, persistence, and metadata commands run outside bot
 runtime locks. A snapshot is published only after its replacement device is usable.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 import math
 import os
 import threading
 import uuid
+
+from dialpad_gesture import RotationTracker
 
 
 ACTIONS = frozenset(("center", "clockwise", "counterclockwise"))
@@ -140,6 +142,8 @@ class GestureState:
     started: float | None = None
     touch_x: float | None = None
     touch_y: float | None = None
+    # Tracking id of the one contact this gesture follows.
+    touch_id: int | None = None
     within_icon: bool = False
     icon_activated: bool = False
     coactivator_blocked: bool = False
@@ -151,9 +155,7 @@ class GestureState:
     selected_function: str | None = None
     display_title: str | None = None
     center_activated: bool = False
-    angle_start: float | None = None
-    last_angle: float | None = None
-    angle_accumulator: float = 0
+    rotation: RotationTracker = field(default_factory=RotationTracker)
     pending_rotation: str | None = None
 
     def begin(self, snapshot, now):
@@ -167,10 +169,9 @@ class GestureState:
     def finish(self):
         self.active = self.release_pending = False
         self.snapshot = None
-        self.touch_x = self.touch_y = None
+        self.touch_x = self.touch_y = self.touch_id = None
         self.started = None
-        self.last_angle = self.angle_start = None
-        self.angle_accumulator = 0
+        self.rotation.reset()
         self.pending_rotation = None
         self.center_triggered = False
 
@@ -190,6 +191,9 @@ class ContactState:
         self.keys = {}
         self.slots = {}
         self.positions = {}
+        self.tools = {}
+        # Where each live contact touched down, by tracking id (0 for Type-A).
+        self.origins = {}
         self.slot = 0
         self.has_slots = False
         self.type_a = False
@@ -221,6 +225,7 @@ class ContactState:
                 self.type_a_active = self.type_a_frame
                 self.type_a_frame = False
             self.frame_complete = True
+            self._update_origins()
             return
         self.frame_complete = False
         if name in CONTACT_KEYS:
@@ -240,6 +245,8 @@ class ContactState:
             pos[axis] = value
             if not self.has_slots:
                 self.type_a_frame = True
+        elif name == "ABS_MT_TOOL_TYPE":
+            self.tools[self.slot] = value
         elif name == "ABS_X":
             self.x = value
         elif name == "ABS_Y":
@@ -256,13 +263,41 @@ class ContactState:
             return self.x, self.y
         return tuple(self.positions.get(self.slot, (None, None)))
 
+    def _live_positions(self):
+        if self.has_slots:
+            return {tracking_id: tuple(self.positions.get(slot, (None, None)))
+                    for slot, tracking_id in self.slots.items() if tracking_id >= 0}
+        return {0: tuple(self.position())} if self.touching else {}
+
+    def _update_origins(self):
+        live = self._live_positions()
+        for tracking_id, position in live.items():
+            if tracking_id not in self.origins and None not in position:
+                self.origins[tracking_id] = position
+        for tracking_id in [key for key in self.origins if key not in live]:
+            del self.origins[tracking_id]
+
+    def touches(self):
+        """Live contacts as ``{tracking_id: (x, y, tool, origin)}``."""
+        if self.has_slots:
+            return {
+                tracking_id: (*self.positions.get(slot, (None, None)), self.tools.get(slot),
+                              self.origins.get(tracking_id))
+                for slot, tracking_id in self.slots.items() if tracking_id >= 0
+            }
+        if not self.touching:
+            return {}
+        x, y = self.position()
+        return {0: (x, y, None, self.origins.get(0))}
+
     def resynchronize(self, keys, slots, *, positions=None, slot=0, x=None, y=None,
-                      type_a=False):
+                      type_a=False, tools=None):
         """Only call after input-device sync and complete capability-aware queries."""
         self.keys = dict(keys)
         self.has_slots = slots is not None
         self.slots = dict(slots or {})
         self.positions = dict(positions or {})
+        self.tools = dict(tools or {})
         self.slot, self.x, self.y = slot or 0, x, y
         self.type_a = type_a
         self.type_a_frame = False
@@ -270,6 +305,9 @@ class ContactState:
         self.type_a_active = type_a and not keys
         self.frame_complete = True
         self.synchronized = True
+        # Contacts that were down during the loss started nowhere known.
+        self.origins = {}
+        self._update_origins()
         self.awaiting_release = self.touching
 
 

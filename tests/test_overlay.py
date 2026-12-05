@@ -20,6 +20,7 @@ except ImportError as exc:
 
 from dialpad_layout_editor import RingPreview
 from dialpad_overlay import COLOR_CENTER_BG, COLOR_CENTER_FONT, COLOR_PROGRESS, OverlayCanvas, label_lines
+from dialpad_gesture import scroll_acceleration_multiplier, select_dial_touch, slice_index
 from dialpad_runtime import Geometry, GestureState, matching_action
 
 
@@ -32,7 +33,7 @@ class OverlayTests(unittest.TestCase):
         functions = {
             "publish_runtime_snapshot", "request_ring_metadata", "request_action_metadata",
             "gesture_modifiers", "gesture_feedback", "center_action", "rotation_action",
-            "finish_gesture", "process_touch_frame",
+            "finish_gesture", "process_touch_frame", "dial_claims",
         }
         tree = ast.parse(driver_path.read_text(encoding="utf-8"), filename=str(driver_path))
         cls.driver_code = compile(ast.Module(
@@ -90,11 +91,12 @@ class OverlayTests(unittest.TestCase):
         def flush_metadata():
             self.canvas.set_feedback(pending.pop()())
 
+        contacts = SimpleNamespace(synchronized=True, frame_complete=True, touching=True,
+                                   awaiting_release=False, position=mock.Mock(return_value=(60, 60)))
+        # One finger that touched down on the ring and is followed while it moves.
+        contacts.touches = lambda: {1: (*contacts.position(), None, (60, 60))}
         runtime = SimpleNamespace(
-            current=snapshot, gesture=GestureState(),
-            contacts=SimpleNamespace(synchronized=True, frame_complete=True, touching=True,
-                                     awaiting_release=False,
-                                     position=mock.Mock(return_value=(60, 60))),
+            current=snapshot, gesture=GestureState(), contacts=contacts,
             request_metadata=queue_metadata, invalidate_metadata=pending.clear,
         )
         namespace = {
@@ -102,7 +104,9 @@ class OverlayTests(unittest.TestCase):
             "pressed_keys": frozenset(), "multi_app_mode_icons": [None] * 4,
             "default_treshold": 60, "socket_send_progress_above_treshold": 30,
             "send_to_socket": self.canvas.set_feedback,
-            "emulate_shortcuts": matching_action, "matching_action": matching_action,
+            "emulate_shortcuts": lambda *args: matching_action(*args[:5]),
+            "matching_action": matching_action, "select_dial_touch": select_dial_touch,
+            "slice_index": slice_index, "scroll_acceleration_multiplier": scroll_acceleration_multiplier,
             "get_current_value": mock.Mock(return_value=None),
             "set_touchpad_prop_send_events": mock.Mock(), "load_all_config_values": mock.Mock(),
         }
