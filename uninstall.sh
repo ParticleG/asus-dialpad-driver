@@ -41,6 +41,7 @@ LOGS_UNINSTALL_LOG_FILE_PATH="$LOGS_DIR_PATH/uninstall-$(date +%d-%m-%Y-%H-%M-%S
     for RULES_FILE_PATH in \
         "$INSTALL_UDEV_DIR_PATH/rules.d/99-asus-dialpad-driver-uinput.rules" \
         "$INSTALL_UDEV_DIR_PATH/rules.d/99-asus-dialpad-driver-i2c-dev.rules" \
+        "$INSTALL_UDEV_DIR_PATH/rules.d/70-asus-dialpad-driver-hidraw.rules" \
         "$MODULES_LOAD_DIR_PATH/uinput-asus-dialpad-driver.conf" \
         "$MODULES_LOAD_DIR_PATH/i2c-dev-asus-dialpad-driver.conf"; do
         if [[ -f "$RULES_FILE_PATH" ]]; then

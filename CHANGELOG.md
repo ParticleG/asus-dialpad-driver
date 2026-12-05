@@ -36,6 +36,8 @@
 - Select tool-ring highlight sectors by stable function index even for duplicate or empty titles; match the reserved `none` rule only after binary and window-title rules fail.
 - Reject translated placeholders with incompatible format specifications or conversions, falling back to English; clean project-owned service and privileged artifacts from partial installs even when `dialpad.py` is missing.
 - Match the user service's Wayland socket to a Hyprland instance and poll its foreground window instead of relying on incomplete AT-SPI events or an inherited `HYPRLAND_INSTANCE_SIGNATURE`.
+- Keep upstream's dropped-event recovery semantics in the runtime owner: a contact that was down while frames were lost is ignored until it lifts, so an interrupted gesture cannot run its release action.
+- Remove the hidraw udev rule under the name the installer creates, and treat it as an owned artifact during partial-install removal.
 
 ## 2.6.0 (11.10.2026)
 

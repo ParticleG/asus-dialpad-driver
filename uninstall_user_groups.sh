@@ -25,7 +25,7 @@ if [[ $? != 0 ]]; then
     echo "Something went wrong when removing the uinput conf"
 fi
 
-sudo rm -f $INSTALL_UDEV_DIR_PATH/rules.d/70-asus-numberpad-driver-hidraw.rules
+sudo rm -f -- "$INSTALL_UDEV_DIR_PATH/rules.d/70-asus-dialpad-driver-hidraw.rules"
 if [[ $? != 0 ]]; then
     echo "Something went wrong when removing the hidraw udev rule"
 fi

@@ -93,6 +93,7 @@ class OverlayTests(unittest.TestCase):
         runtime = SimpleNamespace(
             current=snapshot, gesture=GestureState(),
             contacts=SimpleNamespace(synchronized=True, frame_complete=True, touching=True,
+                                     awaiting_release=False,
                                      position=mock.Mock(return_value=(60, 60))),
             request_metadata=queue_metadata, invalidate_metadata=pending.clear,
         )

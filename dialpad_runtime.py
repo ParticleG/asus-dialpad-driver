@@ -198,6 +198,9 @@ class ContactState:
         self.x = self.y = None
         self.frame_complete = True
         self.synchronized = False
+        # A contact that was already down when its frames were lost belongs to
+        # no gesture; it must lift before input is interpreted again.
+        self.awaiting_release = False
 
     @property
     def touching(self):
@@ -267,6 +270,7 @@ class ContactState:
         self.type_a_active = type_a and not keys
         self.frame_complete = True
         self.synchronized = True
+        self.awaiting_release = self.touching
 
 
 class Wakeup:

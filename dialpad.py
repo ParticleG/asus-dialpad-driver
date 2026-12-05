@@ -1150,7 +1150,10 @@ def process_touch_frame(now):
     if not contacts.synchronized or not contacts.frame_complete:
         return
     if not contacts.touching:
+        contacts.awaiting_release = False
         finish_gesture(now)
+        return
+    if contacts.awaiting_release:
         return
     if not gesture.active:
         gesture.begin(runtime.current, now)

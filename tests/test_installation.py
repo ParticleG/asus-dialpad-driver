@@ -188,7 +188,8 @@ class UninstallScriptTests(unittest.TestCase):
                           ("asus_dialpad_driver@.service", "asus_dialpad_driver_ui@.service")]
         unrelated_service = self.write(self.service / "asus_numberpad_driver@.service", "other driver")
         owned_rules = [self.write(self.rules / name) for name in
-                       ("99-asus-dialpad-driver-uinput.rules", "99-asus-dialpad-driver-i2c-dev.rules")]
+                       ("99-asus-dialpad-driver-uinput.rules", "99-asus-dialpad-driver-i2c-dev.rules",
+                        "70-asus-dialpad-driver-hidraw.rules")]
         unrelated_rule = self.write(self.rules / "99-asusd.rules", "other rule")
         owned_confs = [self.write(self.modules_load / name) for name in
                        ("uinput-asus-dialpad-driver.conf", "i2c-dev-asus-dialpad-driver.conf")]
@@ -225,6 +226,16 @@ class UninstallScriptTests(unittest.TestCase):
         self.assertIn("udevadm control --reload-rules", commands)
         self.assertNotIn("systemctl", commands)
         self.assertEqual(unrelated_rule.read_text(), "other rule")
+        self.assert_no_reboot_question(commands)
+
+    def test_hidraw_rule_only_install_is_removed_under_its_installed_name(self):
+        rule = self.write(self.rules / "70-asus-dialpad-driver-hidraw.rules")
+        unrelated_rule = self.write(self.rules / "70-asus-numberpad-driver-hidraw.rules", "other driver")
+        output, commands = self.run_uninstaller()
+        self.assertFalse(rule.exists(), output)
+        self.assertEqual(unrelated_rule.read_text(), "other driver")
+        self.assertIn("udevadm control --reload-rules", commands)
+        self.assertNotIn("systemctl", commands)
         self.assert_no_reboot_question(commands)
 
     def test_modules_load_conf_only_install_skips_service_cleanup(self):
