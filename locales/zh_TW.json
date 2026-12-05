@@ -160,7 +160,8 @@
     "function": {
       "title": "工具環函式中繼資料 — {name}",
       "note": "顯示標題和圖示就是工具環扇區所顯示的內容。僅包含命令的函式同樣有效。旋轉繫結是選用的。",
-      "invalid_metadata": "中繼資料無效"
+      "invalid_metadata": "中繼資料無效",
+      "group_note": "群組會以清單顯示其項目；群組本身沒有動作或命令。"
     },
     "action": {
       "edit_title": "編輯快捷動作",
@@ -169,7 +170,8 @@
         "keys": "鍵盤組合",
         "relative": "相對軸事件",
         "command": "Shell 命令",
-        "control": "僅控制 / 選擇"
+        "control": "僅控制 / 選擇",
+        "macro": "巨集（依序執行的步驟）"
       },
       "type_label": "動作類型",
       "modifier_label": "所需修飾鍵（選用）",
@@ -199,7 +201,10 @@
         "remove_relative": "使用鍵盤模式前請先移除相對事件",
         "command_required": "請輸入 Shell 命令，或選擇僅控制動作",
         "invalid": "動作無效：{detail}"
-      }
+      },
+      "capture": "擷取按鍵…",
+      "modifier_tooltip": "按住此鍵時選用這個動作；多個備選鍵以 | 分隔（按住其中任一個即可）",
+      "modifier_pair_tooltip": "左右任一側：{keys}"
     },
     "geometry": {
       "circle_center_x": "圓心 X",
@@ -219,6 +224,67 @@
       "order_named": "{count} 個具名函式 · 從頂端起順時針 {slices} 個扇區 · 由 slices_minimum_count = {minimum} 得到 {padding} 個空白補位扇區",
       "order_single": "單一函式 / 共用控制項：沒有具名工具環項目，因此沒有扇區帶有函式標籤。在「應用程式規則與快捷鍵」分頁中命名的函式會成為工具環項目。",
       "static_note": "僅為靜態外觀：命令、顯示值查詢和條件圖示查詢結果都不會被執行。"
+    },
+    "capture": {
+      "title": "擷取按鍵",
+      "instructions": "現在按下快速鍵。只讀取鍵盤，不會攔截任何按鍵；本視窗的按鈕不回應鍵盤。",
+      "again": "重新擷取",
+      "use": "使用這些按鍵",
+      "cancel": "取消",
+      "unavailable": "無法讀取鍵盤：{error}。目前使用者需要 /dev/input 的讀取權限（「input」群組）以及 python-libevdev。",
+      "no_keyboard": "找不到鍵盤",
+      "offline": "按鍵擷取需要 Linux 執行階段配接器（離線模式下無法使用）。"
+    },
+    "icons": {
+      "title": "選擇圖示",
+      "choose": "選擇…",
+      "file": "檔案…",
+      "file_title": "選擇圖示檔案",
+      "file_filter": "圖片 (*.svg *.png)",
+      "name_label": "圖示",
+      "search_placeholder": "篩選圖示"
+    },
+    "recorder": {
+      "title": "錄製按鍵",
+      "keep_pauses": "將停頓保留為等待步驟",
+      "stop": "停止",
+      "again": "重新錄製",
+      "append": "附加",
+      "replace": "取代步驟",
+      "use": "使用這些步驟",
+      "unavailable_title": "無法讀取鍵盤",
+      "countdown": "{seconds} 秒後開始錄製… 請切換到要錄製操作的程式。",
+      "recording": "錄製中",
+      "recording_note": "現在按鍵。{seconds} 秒內沒有按鍵時自動停止；也可以按「停止」結束。",
+      "recorded": "已錄製",
+      "nothing": "沒有錄到按鍵",
+      "review": "檢查下方步驟，然後使用。"
+    },
+    "steps": {
+      "group": "巨集步驟",
+      "note": "步驟依序執行：按鍵會按下並放開，命令在背景執行，等待會暫停（最長 60 秒）。",
+      "kind_column": "步驟",
+      "value_column": "按鍵、命令或秒數",
+      "kind": {
+        "key": "按鍵",
+        "wait": "等待",
+        "command": "命令"
+      },
+      "add_events": "將所選事件新增為一步",
+      "add_wait": "新增等待",
+      "add_command": "新增命令",
+      "remove": "移除",
+      "up": "上移",
+      "down": "下移",
+      "record": "錄製…",
+      "wait_item": "等待 {seconds} 秒",
+      "command_item": "命令：{command}",
+      "error": {
+        "empty_command": "命令步驟需要填寫命令",
+        "empty_keys": "按鍵步驟至少需要一個事件名稱",
+        "none": "巨集至少需要一個步驟",
+        "row": "第 {row} 步：{detail}"
+      }
     }
   },
   "manager": {
@@ -324,7 +390,8 @@
         "modifier_prefix": "[{modifier}] {description}",
         "titled": "{index}. {title} · {description}",
         "plain": "{index}. {description}",
-        "hold": "\n{trigger} · 按住 {duration} 秒"
+        "hold": "\n{trigger} · 按住 {duration} 秒",
+        "macro": "巨集 · {count} 個步驟"
       },
       "triggers": {
         "release": "放開",
@@ -341,7 +408,9 @@
         "rename": "重新命名",
         "remove": "移除",
         "move_up": "上移",
-        "move_down": "下移"
+        "move_down": "下移",
+        "installed": "已安裝應用程式…",
+        "pack": "應用程式預設包…"
       },
       "mode": {
         "single": "單一功能 / 共用控制項",
@@ -374,7 +443,9 @@
         "rename": "重新命名",
         "remove": "移除",
         "up": "上移",
-        "down": "下移"
+        "down": "下移",
+        "library": "功能庫…",
+        "group": "新增群組"
       },
       "metadata": "命令 / 顯示中繼資料…",
       "preview_ring": "預覽工具環",
@@ -525,6 +596,207 @@
       "convert_title": "為轉換執行一次受信任的 Python？",
       "convert_body": "{path}\n\n這會以你的使用者身分執行任意 Python，包括匯入與副作用。失敗後無法復原這些影響。僅當你信任此檔案及其匯入項目時才繼續。結果會成為未儲存的 JSON 副本；原始檔案維持不變。這不會在驅動程式中啟用動態 Python。",
       "convert_failed_title": "受信任的轉換失敗"
+    },
+    "ai": {
+      "button": "AI 助理…",
+      "tooltip": "請 AI 助理修改此版面配置，審閱後匯入其回覆",
+      "title": "AI 助理",
+      "intro": "描述要做的修改，把提示詞複製到任何 AI 對話中，再把完整回覆貼到下方。回覆會像版面配置檔一樣接受驗證，匯入前會列出其中的每條 shell 命令。",
+      "request_placeholder": "例如：新增一條 Krita 規則，包含筆刷大小和復原",
+      "copy_prompt": "複製提示詞",
+      "copied": "提示詞已複製到剪貼簿。",
+      "reply_label": "AI 回覆",
+      "reply_placeholder": "貼上回覆（JSON，可以放在程式碼區塊中）",
+      "check": "檢查回覆",
+      "invalid": "回覆不是可用的版面配置：{error}",
+      "valid": "版面配置有效：{rules} 條應用程式規則，{commands} 條 shell 命令。",
+      "geometry_kept": "回覆修改了幾何參數；已保留目前的幾何參數。",
+      "trust": "我已閱讀上面的每條命令，並希望將它們加入此版面配置",
+      "import": "取代草稿"
+    },
+    "apps": {
+      "title": "新增已安裝的應用程式",
+      "note": "規則先與程式路徑比對，再與視窗標題比對。如果程式以其他名稱執行，請修改規則。",
+      "search_placeholder": "篩選應用程式",
+      "item": "{name} — {rule}",
+      "none_found": "找不到已安裝的應用程式",
+      "rule_label": "規則",
+      "add": "新增規則"
+    },
+    "calibration": {
+      "title": "校準轉盤",
+      "intro": "校準會測量轉盤在觸控板上的位置。請先開啟 DialPad，按「開始」，然後用一根手指依步驟操作。",
+      "ready": "按「開始」進行校準。",
+      "start": "開始",
+      "cancel": "取消校準",
+      "save": "儲存並使用",
+      "close": "關閉",
+      "step": "第 {index} 步，共 {total} 步：{text}",
+      "points": "本次劃動已記錄 {count} 個點",
+      "messages": {
+        "trace_ring": "沿轉盤外圈完整劃一圈，然後抬起手指。",
+        "trace_center": "現在沿中央按鈕的邊緣劃一圈，然後抬起手指。",
+        "finished": "校準完成。儲存後即可使用測得的幾何參數。",
+        "cancelled": "校準已取消。"
+      },
+      "errors": {
+        "too_short": "這次劃動太短，請重新劃。",
+        "partial": "請完整地繞圓劃一圈。",
+        "not_round": "軌跡不夠圓，請重新沿圓劃。",
+        "not_center": "這不是中央按鈕，請沿它的邊緣劃。",
+        "timeout": "校準逾時。"
+      },
+      "result": "中心 {circle_center_x}, {circle_center_y} · 轉盤 {circle_diameter} · 中央按鈕 {center_button_diameter}",
+      "unavailable": "無法連線到驅動程式：{error}",
+      "save_failed": "無法儲存校準結果",
+      "saved": "已儲存為 {identifier}（{revision}）並要求套用；驅動程式套用後會在狀態中顯示。"
+    },
+    "contexts": {
+      "label": "視窗",
+      "tooltip": "當視窗標題包含指定文字時，情境會取代該規則的設定",
+      "all_windows": "任何視窗（規則設定）",
+      "item": "{name} — 標題包含 {title}",
+      "add": "新增情境…",
+      "edit": "編輯…",
+      "remove": "移除",
+      "dialog_title": "視窗標題情境",
+      "dialog_note": "目前視窗的標題包含該文字時（多個備選以 | 分隔），使用此情境自己的設定。",
+      "name_label": "名稱",
+      "title_label": "標題包含",
+      "title_placeholder": "Edit Mode|Sculpt Mode",
+      "title_required": "請輸入要尋找的視窗標題文字。",
+      "remove_title": "移除情境",
+      "remove_body": "移除情境 {name} 及其設定？"
+    },
+    "driver": {
+      "turn_on": "開啟 DialPad",
+      "turn_off": "關閉 DialPad",
+      "reload": "重新載入驅動程式",
+      "calibrate": "校準…",
+      "appearance": "外觀…",
+      "setup": "設定精靈…",
+      "failed_title": "驅動程式要求失敗",
+      "requested": {
+        "toggle": "已要求切換；結果見狀態列。",
+        "reload": "已要求重新載入；結果見狀態列。"
+      }
+    },
+    "groups": {
+      "label": "群組 {name} 的項目（{count}）· 選擇該群組後以清單顯示",
+      "buttons": {
+        "add": "新增項目",
+        "rename": "重新命名",
+        "remove": "移除",
+        "up": "上移",
+        "down": "下移",
+        "metadata": "項目中繼資料…"
+      },
+      "add_group_title": "新增群組",
+      "add_item_title": "新增群組項目",
+      "rename_title": "重新命名群組項目",
+      "name_label": "名稱：",
+      "duplicate_body": "該群組中已有同名項目。",
+      "remove_title": "移除群組項目",
+      "remove_body": "移除項目 {name} 及其動作？"
+    },
+    "presets": {
+      "library_title": "功能庫",
+      "packs_title": "應用程式預設包",
+      "search_placeholder": "篩選",
+      "preview_note": "預覽內容就是將要新增的內容。命令與取值查詢只會在驅動程式中執行。",
+      "add": "新增功能",
+      "apply_pack": "新增應用程式規則",
+      "pack_item": "{name}（{rule}）",
+      "replace_title": "取代應用程式規則",
+      "replace_body": "規則 {rule} 已存在。要以預設包取代其設定嗎？"
+    },
+    "skins": {
+      "title": "浮動視窗外觀",
+      "builtin_note": "內建外觀主題無法修改；複製一份後再編輯。",
+      "duplicate": "複製",
+      "delete": "刪除",
+      "name": "名稱",
+      "menu_label": "選單樣式",
+      "shape_label": "轉盤形狀",
+      "tile_label": "項目形狀",
+      "tile_size": "項目大小",
+      "shadow": "陰影",
+      "colors": "顏色",
+      "menu": {
+        "bubbles": "氣泡",
+        "segments": "扇區"
+      },
+      "shape": {
+        "circle": "圓形",
+        "square": "方形",
+        "octagon": "八邊形",
+        "knurled": "滾花",
+        "scalloped": "扇貝邊",
+        "custom": "自訂輪廓"
+      },
+      "tile": {
+        "circle": "圓形",
+        "square": "方形",
+        "diamond": "菱形",
+        "hexagon": "六邊形"
+      },
+      "palette": {
+        "accent": "強調色",
+        "surface_top": "表面頂部",
+        "surface_bottom": "表面底部",
+        "rim": "邊緣",
+        "bubble": "項目",
+        "segment": "扇區",
+        "free_slot": "空位",
+        "track": "數值軌道",
+        "detent": "刻度",
+        "center_top": "中央頂部",
+        "center_bottom": "中央底部",
+        "text": "文字",
+        "muted": "次要文字",
+        "icon": "圖示",
+        "icon_on_color": "強調色上的圖示",
+        "pointer": "指標"
+      },
+      "overlay_group": "浮動視窗",
+      "position": "位置",
+      "scale": "縮放",
+      "skin_label": "外觀主題",
+      "positions": {
+        "center": "螢幕中央",
+        "top": "頂部",
+        "bottom": "底部"
+      },
+      "save": "儲存外觀主題",
+      "use": "使用",
+      "close": "關閉",
+      "pick_color": "選擇顏色",
+      "builtin_item": "{name}（內建）",
+      "current_item": "{name} · 使用中",
+      "copy_name": "{name} 副本",
+      "unnamed": "未命名外觀主題",
+      "saved": "已儲存 {name}。",
+      "save_failed": "無法儲存外觀主題",
+      "use_failed": "無法修改設定",
+      "used": "浮動視窗現在使用 {name}。",
+      "delete_current": "無法刪除使用中的外觀主題；請先改用其他主題。",
+      "delete_body": "刪除外觀主題 {name}？"
+    },
+    "wizard": {
+      "title": "DialPad 設定",
+      "welcome_title": "歡迎",
+      "welcome_body": "本精靈會為這台筆電選擇 DialPad 版面配置，並設定螢幕上轉盤的外觀。之後可以在管理員中修改所有設定。",
+      "layout_title": "版面配置",
+      "layout_subtitle": "版面配置描述轉盤在觸控板上的位置及其功能。",
+      "suggested_item": "{identifier}（建議）",
+      "suggestion": "建議用於這台筆電：{identifier}。",
+      "no_suggestion": "沒有已知適用於這台筆電的版面配置；請選擇最接近的一個，之後再進行校準。",
+      "appearance_title": "外觀",
+      "appearance_subtitle": "使用時轉盤的外觀。",
+      "finish_title": "完成",
+      "finish_body": "按「完成」儲存這些選擇。驅動程式會自動採用；如果轉盤與觸控板位置不一致，請使用「校準」。",
+      "no_layout": "請先選擇版面配置。",
+      "failed": "設定失敗"
     }
   },
   "overlay": {
@@ -533,5 +805,58 @@
     "release": "放開以選取",
     "list": "旋轉移動，按中心選取",
     "back": "返回"
+  },
+  "presets": {
+    "categories": {
+      "system": "系統",
+      "navigation": "導覽",
+      "media": "媒體",
+      "editing": "編輯",
+      "creative": "創作工具",
+      "launch": "啟動器",
+      "groups": "群組"
+    },
+    "functions": {
+      "volume": "音量",
+      "brightness": "亮度",
+      "keyboard_light": "鍵盤背光",
+      "mute": "靜音",
+      "microphone": "麥克風",
+      "workspaces": "工作區",
+      "scroll": "捲動",
+      "horizontal_scroll": "水平捲動",
+      "zoom": "縮放",
+      "tabs": "分頁",
+      "history": "返回 / 前進",
+      "arrows": "左 / 右",
+      "up_down": "上 / 下",
+      "pages": "上一頁 / 下一頁",
+      "fullscreen": "全螢幕",
+      "tracks": "曲目",
+      "seek": "快轉 / 倒轉",
+      "play_pause": "播放 / 暫停",
+      "undo_redo": "復原 / 重做",
+      "font_size": "字型大小",
+      "copy": "複製",
+      "cut": "剪下",
+      "paste": "貼上",
+      "select_all": "全選",
+      "find": "尋找",
+      "save": "儲存",
+      "brush_size": "筆刷大小",
+      "frame": "影格",
+      "timeline_zoom": "時間軸縮放",
+      "shuttle": "穿梭",
+      "calculator": "計算機",
+      "terminal": "終端機",
+      "files": "檔案",
+      "screenshot": "螢幕截圖",
+      "lock_screen": "鎖定螢幕",
+      "my_script": "我的指令碼",
+      "apps": "應用程式",
+      "clipboard": "剪貼簿",
+      "media_controls": "媒體控制",
+      "navigation_group": "導覽"
+    }
   }
 }

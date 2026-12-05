@@ -12,6 +12,7 @@ import ast
 import configparser
 import contextlib
 import copy
+import csv
 from dataclasses import dataclass
 import fcntl
 import hashlib
@@ -65,9 +66,9 @@ def close_virtual_device(device) -> None:
             pass
 
 
-def select_keyboard_device(devices: str) -> str | None:
-    """Select one physical typing keyboard, preferring historically known names."""
-    fallback = None
+def typing_keyboards(devices: str) -> list[tuple[str, str]]:
+    """Physical typing keyboards of /proc/bus/input/devices as (event node number, name)."""
+    found = []
     word_bits = struct.calcsize("L") * 8
     # Linux input-event-codes.h: A, Z, space, left Ctrl, left Shift, left Alt.
     typing_keys = (30, 44, 57, 29, 42, 56)
@@ -86,15 +87,122 @@ def select_keyboard_device(devices: str) -> str | None:
         words = fields.get("B: KEY", "").split()
         bits = sum(int(word, 16) << (index * word_bits)
                    for index, word in enumerate(reversed(words)))
-        if bits & required != required:
-            continue
-        name = fields.get("N: Name", "").strip('"')
+        if bits & required == required:
+            found.append((event, fields.get("N: Name", "").strip('"')))
+    return found
+
+
+def select_keyboard_device(devices: str) -> str | None:
+    """Select one physical typing keyboard, preferring historically known names."""
+    keyboards = typing_keyboards(devices)
+    for event, name in keyboards:
         if (name == "AT Translated Set 2 keyboard" or
                 (name.startswith(("ASUE", "Asus", "ASUP", "ASUF")) and "Keyboard" in name)):
             return event
-        if fallback is None:
-            fallback = event
-    return fallback
+    return keyboards[0][0] if keyboards else None
+
+
+class KeyboardReader:
+    """Reads the key events of every physical keyboard without grabbing any.
+
+    For the manager's key capture and macro recorder: every key still reaches
+    the desktop. ``open()`` returns how many keyboards are readable (the user
+    needs read access to /dev/input, normally the ``input`` group); the caller
+    polls ``fds()`` and calls ``read(fd)`` for ``(event name, value, seconds)``.
+    """
+
+    def __init__(self, devices_path="/proc/bus/input/devices", input_dir="/dev/input", libevdev_module=None):
+        self.devices_path = Path(devices_path)
+        self.input_dir = Path(input_dir)
+        self.libevdev = libevdev_module
+        self._open = {}
+
+    def open(self) -> int:
+        self.close()
+        if self.libevdev is None:
+            import libevdev
+            self.libevdev = libevdev
+        for event, _name in typing_keyboards(self.devices_path.read_text(encoding="utf-8", errors="replace")):
+            try:
+                handle = open(self.input_dir / f"event{event}", "rb")
+            except OSError as exc:
+                LOG.debug("Cannot read keyboard event%s: %s", event, exc)
+                continue
+            try:
+                os.set_blocking(handle.fileno(), False)
+                self._open[handle.fileno()] = (handle, self.libevdev.Device(handle))
+            except Exception:
+                handle.close()
+                LOG.debug("Cannot open keyboard event%s", event, exc_info=True)
+        return len(self._open)
+
+    def fds(self) -> list[int]:
+        return list(self._open)
+
+    def read(self, fd) -> list[tuple[str, int, float]]:
+        """Pending key events of one keyboard; a keyboard that went away is closed."""
+        handle, device = self._open.get(fd, (None, None))
+        if device is None:
+            return []
+        events = []
+        try:
+            for event in device.events():
+                if event.matches(self.libevdev.EV_KEY):
+                    events.append((event.code.name, event.value, event.sec + event.usec / 1e6))
+        except self.libevdev.EventsDroppedException:
+            pass
+        except OSError:
+            self._open.pop(fd)
+            handle.close()
+        return events
+
+    def close(self) -> None:
+        for handle, _device in self._open.values():
+            handle.close()
+        self._open.clear()
+
+
+def suggest_layout(product_name: str, devices: str, laptops: str = "", touchpads_csv: str = "") -> str | None:
+    """The installer's offline layout suggestion: laptop name, product name, then touchpad ids.
+
+    ``laptops`` holds ``name=layout`` lines; ``touchpads_csv`` is
+    laptop_touchpad_dialpad_layouts.csv, where the most frequent report wins.
+    """
+    product_name = product_name.strip()
+    laptop = product_name.split(" ")[-1].split("_")[0] if product_name else ""
+    if laptop:
+        for line in laptops.splitlines():
+            if laptop in line and "=" in line:
+                return line.split("=", 1)[1].strip() or None
+    rows = []
+    for row in csv.reader(io.StringIO(touchpads_csv)):
+        if len(row) >= 6 and row[0] != "Vendor ID":
+            try:
+                rows.append((row[0], row[1], row[3], row[4], int(row[5])))
+            except ValueError:
+                continue
+    touchpad = sorted(line for line in devices.splitlines() if line.startswith("N: Name=") and line.endswith('Touchpad"'))
+    ids = touchpad[0].split(" ")[2].split(":") if touchpad and len(touchpad[0].split(" ")) > 2 else []
+    for matches in ([row for row in rows if product_name and product_name in row[3]],
+                    [row for row in rows if len(ids) == 2 and (row[0], row[1]) == (ids[0], ids[1])]):
+        if matches:
+            layout = max(matches, key=lambda row: row[4])[2]
+            return layout if layout != "none" else None
+    return None
+
+
+def read_layout_suggestion(install_dir) -> str | None:
+    """``suggest_layout()`` for this machine, from the installed hardware tables."""
+    def text(path):
+        try:
+            return Path(path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+
+    install_dir = Path(install_dir)
+    return suggest_layout(text("/sys/devices/virtual/dmi/id/product_name"), text("/proc/bus/input/devices"),
+                          text(install_dir / "laptop_dialpad_layouts"),
+                          text(install_dir / "laptop_touchpad_dialpad_layouts.csv"))
 
 
 def read_gnome_input_source(get_setting) -> tuple[int, str] | None:

@@ -26,11 +26,18 @@ from dialpad_layout import (
 )
 from dialpad_layout_editor import (
     ActionDialog, DIRECTIONS, DocumentDraft, FunctionDialog, GEOMETRY_LABELS,
-    GeometryCanvas, RingPreview, action_items, button, command_fields,
+    GeometryCanvas, RingPreview, action_items, button,
     function_names, move_ordered, put_actions, rename_ordered,
 )
 from dialpad_help import add_help_toolbar, attach_help, help_button, with_help
 from dialpad_i18n import initialize_i18n, tr
+from dialpad_manager_dialogs import (
+    AiImportDialog, AppPickerDialog, CalibrationDialog, ContextDialog, SetupWizard,
+    SkinEditorDialog, function_library_dialog, pack_dialog, preset_text,
+)
+from dialpad_presets import (
+    installed_applications, library_function, pack_profile, required_schema_version, shell_commands,
+)
 
 
 def read_manager_config(config_dir):
@@ -162,6 +169,19 @@ class LayoutManagerWindow(QMainWindow):
         self.runtime_label.setWordWrap(True)
         self.runtime_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         outer.addWidget(with_help(self.runtime_label, "state"))
+        driver_row = QHBoxLayout()
+        self.toggle_button = button(tr("manager.driver.turn_off"), "toggleDialPad",
+                                    lambda: self.driver_control("toggle"))
+        self.reload_driver_button = button(tr("manager.driver.reload"), "reloadDriver",
+                                           lambda: self.driver_control("reload"))
+        self.calibrate_button = button(tr("manager.driver.calibrate"), "calibrateDialPad", self.calibrate)
+        self.appearance_button = button(tr("manager.driver.appearance"), "editAppearance", self.edit_appearance)
+        self.setup_button = button(tr("manager.driver.setup"), "runSetupWizard", self.run_setup)
+        for widget in (self.toggle_button, self.reload_driver_button, self.calibrate_button,
+                       self.appearance_button, self.setup_button):
+            driver_row.addWidget(widget)
+        driver_row.addStretch()
+        outer.addLayout(driver_row)
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
         outer.addWidget(splitter, 1)
         library = QWidget(splitter)
@@ -209,6 +229,10 @@ class LayoutManagerWindow(QMainWindow):
         refresh_button = button(tr("manager.library.buttons.refresh"), "refreshLayouts", self.refresh_layouts)
         attach_help(refresh_button, "library")
         library_layout.addWidget(refresh_button)
+        self.ai_button = button(tr("manager.ai.button"), "aiImport", self.ai_import)
+        self.ai_button.setToolTip(tr("manager.ai.tooltip"))
+        self._edit_widgets.append(self.ai_button)
+        library_layout.addWidget(self.ai_button)
         editor = QWidget(splitter)
         editor_layout = QVBoxLayout(editor)
         editor_layout.setContentsMargins(8, 0, 0, 0)
@@ -322,9 +346,25 @@ class LayoutManagerWindow(QMainWindow):
         row.addWidget(self._edit_button(tr("manager.rules.buttons.move_up"), "applicationUp", lambda: self.move_rule(-1)))
         row.addWidget(self._edit_button(tr("manager.rules.buttons.move_down"), "applicationDown", lambda: self.move_rule(1)))
         rule_box.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(self._edit_button(tr("manager.rules.buttons.installed"), "addInstalledApplication",
+                                        self.add_installed_rule))
+        row.addWidget(self._edit_button(tr("manager.rules.buttons.pack"), "applyAppPack", self.apply_pack))
+        rule_box.addLayout(row)
         bindings = QWidget(split)
         right = QVBoxLayout(bindings)
         right.setContentsMargins(6, 0, 0, 0)
+        context_row = QHBoxLayout()
+        context_row.addWidget(QLabel(tr("manager.contexts.label"), self))
+        self.context = QComboBox(self)
+        self.context.setObjectName("windowContext")
+        self.context.setToolTip(tr("manager.contexts.tooltip"))
+        self.context.currentIndexChanged.connect(self._context_selected)
+        context_row.addWidget(self.context, 1)
+        context_row.addWidget(self._edit_button(tr("manager.contexts.add"), "addContext", self.add_context))
+        context_row.addWidget(self._edit_button(tr("manager.contexts.edit"), "editContext", self.edit_context))
+        context_row.addWidget(self._edit_button(tr("manager.contexts.remove"), "removeContext", self.remove_context))
+        right.addLayout(context_row)
         self.mode = QComboBox(self)
         self.mode.setObjectName("functionMode")
         self.mode.addItem(tr("manager.rules.mode.single"), "direct")
@@ -359,6 +399,12 @@ class LayoutManagerWindow(QMainWindow):
         row.addWidget(self._edit_button(tr("manager.functions.buttons.up"), "functionUp", lambda: self.move_function(-1)))
         row.addWidget(self._edit_button(tr("manager.functions.buttons.down"), "functionDown", lambda: self.move_function(1)))
         function_box.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(self._edit_button(tr("manager.functions.buttons.library"), "addLibraryFunction",
+                                        self.add_library_function))
+        row.addWidget(self._edit_button(tr("manager.functions.buttons.group"), "addGroup", self.add_group))
+        row.addStretch()
+        function_box.addLayout(row)
         self.function_metadata_button = self._edit_button(tr("manager.functions.metadata"), "editFunctionMetadata", self.edit_function_metadata)
         attach_help(self.function_metadata_button, "command")
         row = QHBoxLayout()
@@ -369,6 +415,29 @@ class LayoutManagerWindow(QMainWindow):
         row.addWidget(self.preview_ring_button)
         row.addStretch()
         function_box.addLayout(row)
+        self.group_panel = QWidget(self)
+        group_box = QVBoxLayout(self.group_panel)
+        group_box.setContentsMargins(16, 0, 0, 0)
+        self.group_label = QLabel(self)
+        self.group_label.setObjectName("groupItemsLabel")
+        self.group_label.setWordWrap(True)
+        group_box.addWidget(self.group_label)
+        self.group_list = QListWidget(self)
+        self.group_list.setObjectName("groupItems")
+        self.group_list.setMaximumHeight(110)
+        self.group_list.currentItemChanged.connect(self._group_item_selected)
+        group_box.addWidget(self.group_list)
+        row = QHBoxLayout()
+        for text, name, callback in [
+                ("manager.groups.buttons.add", "addGroupItem", self.add_group_item),
+                ("manager.groups.buttons.rename", "renameGroupItem", self.rename_group_item),
+                ("manager.groups.buttons.remove", "removeGroupItem", self.remove_group_item),
+                ("manager.groups.buttons.up", "groupItemUp", lambda: self.move_group_item(-1)),
+                ("manager.groups.buttons.down", "groupItemDown", lambda: self.move_group_item(1)),
+                ("manager.groups.buttons.metadata", "editGroupItemMetadata", self.edit_group_item_metadata)]:
+            row.addWidget(self._edit_button(tr(text), name, callback))
+        group_box.addLayout(row)
+        function_box.addWidget(self.group_panel)
         right.addWidget(self.function_panel)
         direction_row = QHBoxLayout()
         self.direction = QComboBox(self)
@@ -652,6 +721,13 @@ class LayoutManagerWindow(QMainWindow):
                 self.pending_label.setText(tr("manager.state.requested", identifier=identifier, revision=requested_revision[:12]))
         else:
             self.pending_label.clear()
+        running = self.runtime_status is not None
+        for widget in (self.toggle_button, self.reload_driver_button, self.calibrate_button):
+            widget.setEnabled(running)
+        self.appearance_button.setEnabled(not self.offline)
+        self.setup_button.setEnabled(not self.offline and self.pending_removal is None)
+        enabled = bool(running and self.runtime_status.get("enabled"))
+        self.toggle_button.setText(tr("manager.driver.turn_off") if enabled else tr("manager.driver.turn_on"))
         self._render_runtime_status()
 
     def _render_runtime_status(self):
@@ -688,6 +764,9 @@ class LayoutManagerWindow(QMainWindow):
     def _form_changed(self):
         if self._loading or not self.draft:
             return
+        version = required_schema_version(self.draft.document)
+        if version > self.draft.document.get("schema_version", 1):
+            self.draft.document["schema_version"] = version
         self.draft.discard_raw()
         self._loading = True
         self.raw_editor.setPlainText(self.draft.raw_text)
@@ -723,15 +802,70 @@ class LayoutManagerWindow(QMainWindow):
         item = self.app_list.currentItem()
         return item.text() if item else None
 
-    def _profile(self):
+    def _profile_path(self):
+        """Keys from the document to the edited profile: a rule's, or one of its contexts'."""
         name = self._rule_name()
-        if self.draft and name is not None:
-            return self.draft.document["app_shortcuts"][name]
-        return None
+        if not self.draft or name is None:
+            return None
+        index = self.context.currentIndex() - 1
+        if 0 <= index < len(self._contexts()):
+            return ("contexts", name, index, "profile")
+        return ("app_shortcuts", name)
+
+    def _at(self, path):
+        value = self.draft.document
+        for key in path:
+            value = value[key]
+        return value
+
+    def _profile(self):
+        path = self._profile_path()
+        return self._at(path) if path else None
+
+    def _set_profile(self, profile):
+        *parent, last = self._profile_path()
+        self._at(parent)[last] = profile
+
+    def _contexts(self):
+        name = self._rule_name()
+        if not self.draft or name is None:
+            return []
+        return self.draft.document.get("contexts", {}).get(name, [])
+
+    def _function_name(self):
+        item = self.function_list.currentItem()
+        return item.text() if item and self.mode.currentData() == "functions" else None
+
+    def _function(self):
+        profile, name = self._profile(), self._function_name()
+        return profile.get(name) if profile is not None and name is not None else None
+
+    def _group_item_name(self):
+        item = self.group_list.currentItem()
+        function = self._function()
+        return item.text() if item and function is not None and "items" in function else None
 
     def _rule_selected(self, *unused):
         if self._loading:
             return
+        self._refresh_contexts()
+        self._load_profile()
+
+    def _context_selected(self, *unused):
+        if not self._loading:
+            self._load_profile()
+
+    def _refresh_contexts(self, selected=0):
+        self._loading = True
+        self.context.clear()
+        self.context.addItem(tr("manager.contexts.all_windows"))
+        for context in self._contexts():
+            self.context.addItem(tr("manager.contexts.item", name=context.get("name") or context["title"],
+                                    title=context["title"]))
+        self.context.setCurrentIndex(min(selected, self.context.count() - 1))
+        self._loading = False
+
+    def _load_profile(self):
         profile = self._profile()
         self._loading = True
         self.function_list.clear()
@@ -763,21 +897,44 @@ class LayoutManagerWindow(QMainWindow):
             else:
                 actual = tr("manager.rules.mapping.single")
             self.mode_label.setText(tr("manager.rules.mapping.suffix", description=actual))
+        self._refresh_group()
         self._refresh_actions()
         self._refresh_ring()
 
     def _function_selected(self, *unused):
         if not self._loading:
+            self._refresh_group()
+            self._refresh_actions()
+
+    def _refresh_group(self, selected=None):
+        function = self._function()
+        names = list(function["items"]) if function is not None and "items" in function else None
+        self.group_panel.setVisible(names is not None)
+        self._loading = True
+        self.group_list.clear()
+        if names is not None:
+            self.group_list.addItems(names)
+            self.group_label.setText(tr("manager.groups.label", name=self._function_name(), count=len(names)))
+        self._loading = False
+        if names:
+            self.group_list.setCurrentRow(names.index(selected) if selected in names else 0)
+
+    def _group_item_selected(self, *unused):
+        if not self._loading:
             self._refresh_actions()
 
     def _target(self):
+        """Where actions are edited: the profile, a function, or a group's item."""
         profile = self._profile()
         if profile is None:
             return None
-        if self.mode.currentData() == "functions":
-            item = self.function_list.currentItem()
-            return profile[item.text()] if item else None
-        return profile
+        if self.mode.currentData() != "functions":
+            return profile
+        function = self._function()
+        if function is None or "items" not in function:
+            return function
+        item = self._group_item_name()
+        return function["items"][item] if item is not None else None
 
     def _refresh_actions(self, *unused):
         if self._loading:
@@ -793,6 +950,8 @@ class LayoutManagerWindow(QMainWindow):
                 description = " + ".join(keys)
                 if action.get("command"):
                     description = tr("manager.actions.item.key_command", keys=description)
+            elif action.get("steps"):
+                description = tr("manager.actions.item.macro", count=len(action["steps"]))
             elif action.get("command"):
                 description = tr("manager.actions.item.command", command=action["command"])
             else:
@@ -800,8 +959,10 @@ class LayoutManagerWindow(QMainWindow):
             if isinstance(action.get("value"), list):
                 description = tr("manager.actions.item.value_suffix", description=description,
                                  values=", ".join(map(str, action["value"])))
-            if action.get("modifier"):
-                description = tr("manager.actions.item.modifier_prefix", modifier=action["modifier"], description=description)
+            modifier = action.get("modifier")
+            if modifier:
+                modifier = " | ".join(modifier) if isinstance(modifier, list) else modifier
+                description = tr("manager.actions.item.modifier_prefix", modifier=modifier, description=description)
             if action.get("title"):
                 text = tr("manager.actions.item.titled", index=index + 1, title=action["title"], description=description)
             else:
@@ -844,15 +1005,42 @@ class LayoutManagerWindow(QMainWindow):
         if not self._editable():
             return
         name = self._ask_name(tr("manager.rules.add_title"), tr("manager.rules.name_label"))
-        if name is None:
-            return
+        if name is not None:
+            self._add_rule_named(name)
+
+    def _add_rule_named(self, name, profile=None):
         profiles = self.draft.document["app_shortcuts"]
         if name in profiles:
             self._error(tr("manager.rules.duplicate_title"), tr("manager.rules.duplicate_body"))
             return
-        profiles[name] = {}
+        profiles[name] = profile or {}
         self.app_list.addItem(name)
         self.app_list.setCurrentRow(self.app_list.count() - 1)
+        self._form_changed()
+
+    def add_installed_rule(self):
+        if not self._editable():
+            return
+        dialog = AppPickerDialog(installed_applications(), self)
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.value():
+            self._add_rule_named(dialog.value())
+
+    def apply_pack(self):
+        if not self._editable():
+            return
+        dialog = pack_dialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.selected() is None:
+            return
+        rule, profile = pack_profile(dialog.selected())
+        profiles = self.draft.document["app_shortcuts"]
+        if rule not in profiles:
+            self._add_rule_named(rule, profile)
+            return
+        if QMessageBox.question(self, tr("manager.presets.replace_title"),
+                                tr("manager.presets.replace_body", rule=rule)) != QMessageBox.StandardButton.Yes:
+            return
+        profiles[rule] = profile
+        self._rebuild_rule_list(rule)
         self._form_changed()
 
     def rename_rule(self):
@@ -870,6 +1058,8 @@ class LayoutManagerWindow(QMainWindow):
         except ValueError as exc:
             self._error(tr("manager.rules.duplicate_title"), exc)
             return
+        if name in self.draft.document.get("contexts", {}):
+            self.draft.document["contexts"] = rename_ordered(self.draft.document["contexts"], name, new)
         self.app_list.currentItem().setText(new)
         self._form_changed()
 
@@ -883,7 +1073,67 @@ class LayoutManagerWindow(QMainWindow):
         if QMessageBox.question(self, tr("manager.rules.remove_title"), tr("manager.rules.remove_body", name=repr(name))) != QMessageBox.StandardButton.Yes:
             return
         del self.draft.document["app_shortcuts"][name]
+        self._drop_contexts(name)
         self.app_list.takeItem(self.app_list.currentRow())
+        self._form_changed()
+
+    def _drop_contexts(self, name, index=None):
+        """Remove one context (or all of a rule's), and empty containers with it."""
+        contexts = self.draft.document.get("contexts", {})
+        if name in contexts:
+            if index is None:
+                del contexts[name]
+            else:
+                del contexts[name][index]
+                if not contexts[name]:
+                    del contexts[name]
+        if "contexts" in self.draft.document and not contexts:
+            del self.draft.document["contexts"]
+
+    def add_context(self):
+        name = self._rule_name()
+        if not self._editable() or name is None:
+            return
+        dialog = ContextDialog(parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        label, title = dialog.value()
+        context = {"name": label, "title": title, "profile": {}} if label else {"title": title, "profile": {}}
+        contexts = self.draft.document.setdefault("contexts", {}).setdefault(name, [])
+        contexts.append(context)
+        self._refresh_contexts(len(contexts))
+        self._load_profile()
+        self._form_changed()
+
+    def edit_context(self):
+        index = self.context.currentIndex() - 1
+        if not self._editable() or not 0 <= index < len(self._contexts()):
+            return
+        context = self._contexts()[index]
+        dialog = ContextDialog(context.get("name", ""), context["title"], self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        label, title = dialog.value()
+        context["title"] = title
+        if label:
+            context["name"] = label
+        else:
+            context.pop("name", None)
+        self._refresh_contexts(index + 1)
+        self._form_changed()
+
+    def remove_context(self):
+        index = self.context.currentIndex() - 1
+        if not self._editable() or not 0 <= index < len(self._contexts()):
+            return
+        context = self._contexts()[index]
+        if QMessageBox.question(self, tr("manager.contexts.remove_title"),
+                                tr("manager.contexts.remove_body", name=context.get("name") or context["title"])
+                                ) != QMessageBox.StandardButton.Yes:
+            return
+        self._drop_contexts(self._rule_name(), index)
+        self._refresh_contexts()
+        self._load_profile()
         self._form_changed()
 
     def move_rule(self, offset):
@@ -944,7 +1194,7 @@ class LayoutManagerWindow(QMainWindow):
         except ValueError as exc:
             self._error(tr("manager.functions.duplicate_title"), exc)
             return
-        self.draft.document["app_shortcuts"][self._rule_name()] = replacement
+        self._set_profile(replacement)
         self._rebuild_functions(new)
         self._form_changed()
 
@@ -965,20 +1215,111 @@ class LayoutManagerWindow(QMainWindow):
         if not self._editable() or item is None or profile is None:
             return
         name = item.text()
-        self.draft.document["app_shortcuts"][self._rule_name()] = move_ordered(profile, name, offset, eligible=lambda key: key not in DIRECTIONS)
+        self._set_profile(move_ordered(profile, name, offset, eligible=lambda key: key not in DIRECTIONS))
         self._rebuild_functions(name)
         self._form_changed()
 
-    def edit_function_metadata(self):
-        item = self.function_list.currentItem()
-        target = self._target()
-        if not self._editable() or item is None or target is None:
+    def _unique_name(self, title, mapping):
+        name, number = title, 2
+        while name in mapping or name in DIRECTIONS:
+            name = f"{title} {number}"
+            number += 1
+        return name
+
+    def add_library_function(self):
+        profile = self._profile()
+        if not self._editable() or profile is None:
             return
-        dialog = FunctionDialog(item.text(), target, self)
+        dialog = function_library_dialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.selected() is None:
+            return
+        title, function = library_function(dialog.selected(), preset_text)
+        name = self._unique_name(title, profile)
+        profile[name] = function
+        self.mode.setCurrentIndex(1)
+        self._rebuild_functions(name)
+        self._form_changed()
+
+    def add_group(self):
+        profile = self._profile()
+        if not self._editable() or profile is None:
+            return
+        name = self._ask_name(tr("manager.groups.add_group_title"), tr("manager.groups.name_label"))
+        if name is None:
+            return
+        if name in profile or name in DIRECTIONS:
+            self._error(tr("manager.functions.invalid_name_title"), tr("manager.functions.name_conflict_body"))
+            return
+        profile[name] = {"title": name, "items": {}}
+        self.mode.setCurrentIndex(1)
+        self._rebuild_functions(name)
+        self._form_changed()
+
+    def _group_items(self):
+        function = self._function()
+        return function["items"] if self._editable() and function is not None and "items" in function else None
+
+    def add_group_item(self):
+        items = self._group_items()
+        if items is None:
+            return
+        name = self._ask_name(tr("manager.groups.add_item_title"), tr("manager.groups.name_label"))
+        if name is None:
+            return
+        if name in items:
+            self._error(tr("manager.functions.duplicate_title"), tr("manager.groups.duplicate_body"))
+            return
+        items[name] = {}
+        self._refresh_group(name)
+        self._form_changed()
+
+    def rename_group_item(self):
+        items, old = self._group_items(), self._group_item_name()
+        if items is None or old is None:
+            return
+        new = self._ask_name(tr("manager.groups.rename_title"), tr("manager.groups.name_label"), old)
+        if new is None:
+            return
+        try:
+            self._function()["items"] = rename_ordered(items, old, new)
+        except ValueError as exc:
+            self._error(tr("manager.functions.duplicate_title"), exc)
+            return
+        self._refresh_group(new)
+        self._form_changed()
+
+    def remove_group_item(self):
+        items, name = self._group_items(), self._group_item_name()
+        if items is None or name is None:
+            return
+        if QMessageBox.question(self, tr("manager.groups.remove_title"),
+                                tr("manager.groups.remove_body", name=repr(name))) != QMessageBox.StandardButton.Yes:
+            return
+        del items[name]
+        self._refresh_group()
+        self._refresh_actions()
+        self._form_changed()
+
+    def move_group_item(self, offset):
+        items, name = self._group_items(), self._group_item_name()
+        if items is None or name is None:
+            return
+        self._function()["items"] = move_ordered(items, name, offset)
+        self._refresh_group(name)
+        self._form_changed()
+
+    def _edit_metadata(self, path, title, *, group=False):
+        """Replace the function at ``path`` with the dialog's result if the layout stays valid."""
+        dialog = FunctionDialog(title, self._at(path), self, group=group)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         candidate = deepcopy(self.draft.document)
-        candidate["app_shortcuts"][self._rule_name()][item.text()] = dialog.result_value
+        *parent, last = path
+        container = candidate
+        for key in parent:
+            container = container[key]
+        container[last] = dialog.result_value
+        candidate["schema_version"] = max(candidate["schema_version"], required_schema_version(candidate))
         try:
             normalize_document(candidate)
         except ValueError as exc:
@@ -987,11 +1328,29 @@ class LayoutManagerWindow(QMainWindow):
         self.draft.document = candidate
         self._form_changed()
 
+    def edit_function_metadata(self):
+        name, function = self._function_name(), self._function()
+        if not self._editable() or function is None:
+            return
+        self._edit_metadata((*self._profile_path(), name), name, group="items" in function)
+
+    def edit_group_item_metadata(self):
+        name = self._group_item_name()
+        if self._group_items() is None or name is None:
+            return
+        self._edit_metadata((*self._profile_path(), self._function_name(), "items", name), name)
+
+    def _keyboard_reader(self):
+        """A KeyboardReader factory for key capture, or None when offline."""
+        if self.offline:
+            return None
+        return lambda: self._linux_adapter().KeyboardReader()
+
     def add_action(self):
         target = self._target()
         if not self._editable() or target is None:
             return
-        dialog = ActionDialog(parent=self)
+        dialog = ActionDialog(parent=self, keyboard_reader=self._keyboard_reader())
         if dialog.exec() == QDialog.DialogCode.Accepted:
             direction = self.direction.currentData()
             values = list(action_items(target, direction))
@@ -1008,7 +1367,7 @@ class LayoutManagerWindow(QMainWindow):
             return
         direction = self.direction.currentData()
         values = list(action_items(target, direction))
-        dialog = ActionDialog(values[index], self)
+        dialog = ActionDialog(values[index], self, keyboard_reader=self._keyboard_reader())
         if dialog.exec() == QDialog.DialogCode.Accepted:
             values[index] = dialog.result_value
             put_actions(target, direction, values)
@@ -1282,7 +1641,7 @@ class LayoutManagerWindow(QMainWindow):
             self._suggested_identifier = "imported_layout"
         self._populate_form()
         self._highlight_source()
-        fields = command_fields(layout.document)
+        fields = shell_commands(layout.document)
         self.validation_label.setText(tr("manager.validation.imported", path=path, count=len(fields)))
 
     def export_layout(self):
@@ -1321,6 +1680,67 @@ class LayoutManagerWindow(QMainWindow):
             self._adapter = importlib.import_module("dialpad_layout_linux")
         return self._adapter
 
+    def _adapter_or_error(self, title):
+        try:
+            return self._linux_adapter()
+        except (RuntimeError, ImportError) as exc:
+            self._error(title, exc)
+            return None
+
+    def driver_control(self, operation):
+        adapter = self._adapter_or_error(tr("manager.driver.failed_title"))
+        if adapter is None:
+            return
+        try:
+            adapter.send_control(self.config_dir, operation)
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._error(tr("manager.driver.failed_title"), exc)
+            return
+        self.statusBar().showMessage(tr(f"manager.driver.requested.{operation}"), 5000)
+        self.poll_runtime()
+
+    def calibrate(self):
+        adapter = self._adapter_or_error(tr("manager.calibration.title"))
+        if adapter is None:
+            return
+        CalibrationDialog(self.config_dir, self.install_dir, adapter, self).exec()
+        self.refresh_layouts()
+        self.poll_runtime()
+
+    def edit_appearance(self):
+        adapter = self._adapter_or_error(tr("manager.skins.title"))
+        if adapter is None:
+            return
+        self._read_configuration()
+        SkinEditorDialog(self.config_dir, adapter, self.configuration, self).exec()
+        self._read_configuration()
+        self._update_state()
+
+    def run_setup(self):
+        adapter = self._adapter_or_error(tr("manager.wizard.title"))
+        if adapter is None:
+            return
+        self._read_configuration()
+        wizard = SetupWizard(self.config_dir, self.install_dir, adapter, self.sources, self.configuration, self)
+        if wizard.exec() == QDialog.DialogCode.Accepted:
+            self.refresh_layouts()
+            self.poll_runtime()
+
+    def needs_setup(self):
+        """First run: online, a readable configuration, and no layout chosen yet."""
+        return (not self.offline and not self.config_error
+                and not self.configuration.get("main", "layout", fallback="").strip())
+
+    def ai_import(self):
+        if not self._editable():
+            return
+        dialog = AiImportDialog(self.draft.document, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.document is None:
+            return
+        self.draft.document = dialog.document
+        self._populate_form()
+        self._form_changed()
+
     def poll_runtime(self):
         self._read_configuration()
         if self.offline:
@@ -1354,7 +1774,7 @@ class LayoutManagerWindow(QMainWindow):
         return bool(self.runtime_status and any((self.runtime_status.get(key) or {}).get("identifier") == identifier for key in ("requested", "applied")))
 
     def _confirm_commands(self, layout):
-        fields = command_fields(layout.document)
+        fields = shell_commands(layout.document)
         if not fields:
             return True
         box = QMessageBox(QMessageBox.Icon.Warning, tr("manager.trust.confirm_title"),
@@ -1589,6 +2009,8 @@ def main(argv=None):
         parser.error("--config-dir or DIALPAD_CONFIG_DIR is required; no configuration-directory guessing is performed")
     app, window = create_application(args.config_dir, args.install_dir, offline=args.offline)
     window.show()
+    if window.needs_setup():
+        QTimer.singleShot(0, window.run_setup)
     return app.exec()
 
 

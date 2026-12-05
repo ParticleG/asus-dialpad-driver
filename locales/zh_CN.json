@@ -160,7 +160,8 @@
     "function": {
       "title": "工具环函数元数据 — {name}",
       "note": "显示标题和图标就是工具环扇区所展示的内容。仅包含命令的函数同样有效。旋转绑定是可选的。",
-      "invalid_metadata": "元数据无效"
+      "invalid_metadata": "元数据无效",
+      "group_note": "组会以列表显示其项目；组本身没有动作或命令。"
     },
     "action": {
       "edit_title": "编辑快捷操作",
@@ -169,7 +170,8 @@
         "keys": "键盘组合",
         "relative": "相对轴事件",
         "command": "Shell 命令",
-        "control": "仅控制 / 选择"
+        "control": "仅控制 / 选择",
+        "macro": "宏（按顺序执行的步骤）"
       },
       "type_label": "操作类型",
       "modifier_label": "所需修饰键（可选）",
@@ -199,7 +201,10 @@
         "remove_relative": "使用键盘模式前请移除相对事件",
         "command_required": "请输入 Shell 命令，或选择仅控制操作",
         "invalid": "操作无效：{detail}"
-      }
+      },
+      "capture": "捕获按键…",
+      "modifier_tooltip": "按住此键时选用这个动作；多个备选键用 | 分隔（按住其中任意一个即可）",
+      "modifier_pair_tooltip": "左右任一侧：{keys}"
     },
     "geometry": {
       "circle_center_x": "圆心 X",
@@ -219,6 +224,67 @@
       "order_named": "{count} 个具名函数 · 从顶部起顺时针 {slices} 个扇区 · 由 slices_minimum_count = {minimum} 得到 {padding} 个空白补位扇区",
       "order_single": "单一功能 / 共用控件：没有具名工具环条目，因此没有扇区带函数标签。在“应用规则与快捷方式”标签页中命名的函数会成为工具环条目。",
       "static_note": "仅为静态外观：命令、显示值查询和条件图标查询结果都不会被执行。"
+    },
+    "capture": {
+      "title": "捕获按键",
+      "instructions": "现在按下快捷键。只读取键盘，不会拦截任何按键；本窗口的按钮不响应键盘。",
+      "again": "重新捕获",
+      "use": "使用这些按键",
+      "cancel": "取消",
+      "unavailable": "无法读取键盘：{error}。当前用户需要 /dev/input 的读取权限（“input”组）以及 python-libevdev。",
+      "no_keyboard": "未找到键盘",
+      "offline": "按键捕获需要 Linux 运行时适配器（离线模式下不可用）。"
+    },
+    "icons": {
+      "title": "选择图标",
+      "choose": "选择…",
+      "file": "文件…",
+      "file_title": "选择图标文件",
+      "file_filter": "图片 (*.svg *.png)",
+      "name_label": "图标",
+      "search_placeholder": "筛选图标"
+    },
+    "recorder": {
+      "title": "录制按键",
+      "keep_pauses": "将停顿保留为等待步骤",
+      "stop": "停止",
+      "again": "重新录制",
+      "append": "追加",
+      "replace": "替换步骤",
+      "use": "使用这些步骤",
+      "unavailable_title": "无法读取键盘",
+      "countdown": "{seconds} 秒后开始录制… 请切换到要录制操作的程序。",
+      "recording": "正在录制",
+      "recording_note": "现在按键。{seconds} 秒内没有按键时自动停止；也可以点“停止”结束。",
+      "recorded": "已录制",
+      "nothing": "没有录到按键",
+      "review": "检查下方步骤，然后使用。"
+    },
+    "steps": {
+      "group": "宏步骤",
+      "note": "步骤按顺序执行：按键会按下并松开，命令在后台运行，等待会暂停（最长 60 秒）。",
+      "kind_column": "步骤",
+      "value_column": "按键、命令或秒数",
+      "kind": {
+        "key": "按键",
+        "wait": "等待",
+        "command": "命令"
+      },
+      "add_events": "将所选事件添加为一步",
+      "add_wait": "添加等待",
+      "add_command": "添加命令",
+      "remove": "移除",
+      "up": "上移",
+      "down": "下移",
+      "record": "录制…",
+      "wait_item": "等待 {seconds} 秒",
+      "command_item": "命令：{command}",
+      "error": {
+        "empty_command": "命令步骤需要填写命令",
+        "empty_keys": "按键步骤至少需要一个事件名称",
+        "none": "宏至少需要一个步骤",
+        "row": "第 {row} 步：{detail}"
+      }
     }
   },
   "manager": {
@@ -324,7 +390,8 @@
         "modifier_prefix": "[{modifier}] {description}",
         "titled": "{index}. {title} · {description}",
         "plain": "{index}. {description}",
-        "hold": "\n{trigger} · 按住 {duration} 秒"
+        "hold": "\n{trigger} · 按住 {duration} 秒",
+        "macro": "宏 · {count} 个步骤"
       },
       "triggers": {
         "release": "释放",
@@ -341,7 +408,9 @@
         "rename": "重命名",
         "remove": "移除",
         "move_up": "上移",
-        "move_down": "下移"
+        "move_down": "下移",
+        "installed": "已安装应用…",
+        "pack": "应用预设包…"
       },
       "mode": {
         "single": "单一功能 / 共享控件",
@@ -374,7 +443,9 @@
         "rename": "重命名",
         "remove": "移除",
         "up": "上移",
-        "down": "下移"
+        "down": "下移",
+        "library": "功能库…",
+        "group": "添加组"
       },
       "metadata": "命令 / 显示元数据…",
       "preview_ring": "预览工具环",
@@ -525,6 +596,207 @@
       "convert_title": "为转换执行一次受信任的 Python？",
       "convert_body": "{path}\n\n这会以你的用户身份执行任意 Python，包括导入和副作用。失败后无法撤销这些影响。仅当你信任此文件及其导入时才继续。结果会成为未保存的 JSON 副本；原文件保持不变。这不会在驱动中启用动态 Python。",
       "convert_failed_title": "受信任的转换失败"
+    },
+    "ai": {
+      "button": "AI 助手…",
+      "tooltip": "让 AI 助手修改此布局，审阅后导入其回复",
+      "title": "AI 助手",
+      "intro": "描述要做的修改，把提示词复制到任意 AI 对话中，再把完整回复粘贴到下方。回复会像布局文件一样接受校验，导入前会列出其中的每条 shell 命令。",
+      "request_placeholder": "例如：添加一条 Krita 规则，包含笔刷大小和撤销",
+      "copy_prompt": "复制提示词",
+      "copied": "提示词已复制到剪贴板。",
+      "reply_label": "AI 回复",
+      "reply_placeholder": "粘贴回复（JSON，可以放在代码块中）",
+      "check": "检查回复",
+      "invalid": "回复不是可用的布局：{error}",
+      "valid": "布局有效：{rules} 条应用规则，{commands} 条 shell 命令。",
+      "geometry_kept": "回复修改了几何参数；已保留当前几何参数。",
+      "trust": "我已阅读上面的每条命令，并希望把它们加入此布局",
+      "import": "替换草稿"
+    },
+    "apps": {
+      "title": "添加已安装的应用",
+      "note": "规则先与程序路径匹配，再与窗口标题匹配。如果程序以其他名称运行，请修改规则。",
+      "search_placeholder": "筛选应用",
+      "item": "{name} — {rule}",
+      "none_found": "未找到已安装的应用",
+      "rule_label": "规则",
+      "add": "添加规则"
+    },
+    "calibration": {
+      "title": "校准转盘",
+      "intro": "校准会测量转盘在触摸板上的位置。请先开启 DialPad，点击“开始”，然后用一根手指按步骤操作。",
+      "ready": "点击“开始”进行校准。",
+      "start": "开始",
+      "cancel": "取消校准",
+      "save": "保存并使用",
+      "close": "关闭",
+      "step": "第 {index} 步，共 {total} 步：{text}",
+      "points": "本次划动已记录 {count} 个点",
+      "messages": {
+        "trace_ring": "沿转盘外圈完整划一圈，然后抬起手指。",
+        "trace_center": "现在沿中心按钮的边缘划一圈，然后抬起手指。",
+        "finished": "校准完成。保存后即可使用测得的几何参数。",
+        "cancelled": "校准已取消。"
+      },
+      "errors": {
+        "too_short": "这次划动太短，请重新划。",
+        "partial": "请完整地绕圆划一圈。",
+        "not_round": "轨迹不够圆，请重新沿圆划。",
+        "not_center": "这不是中心按钮，请沿它的边缘划。",
+        "timeout": "校准超时。"
+      },
+      "result": "中心 {circle_center_x}, {circle_center_y} · 转盘 {circle_diameter} · 中心按钮 {center_button_diameter}",
+      "unavailable": "无法连接驱动：{error}",
+      "save_failed": "无法保存校准结果",
+      "saved": "已保存为 {identifier}（{revision}）并请求应用；驱动应用后会在状态中显示。"
+    },
+    "contexts": {
+      "label": "窗口",
+      "tooltip": "当窗口标题包含指定文字时，上下文会替换该规则的配置",
+      "all_windows": "任意窗口（规则配置）",
+      "item": "{name} — 标题包含 {title}",
+      "add": "添加上下文…",
+      "edit": "编辑…",
+      "remove": "移除",
+      "dialog_title": "窗口标题上下文",
+      "dialog_note": "当前窗口的标题包含该文字时（多个备选用 | 分隔），使用此上下文自己的配置。",
+      "name_label": "名称",
+      "title_label": "标题包含",
+      "title_placeholder": "Edit Mode|Sculpt Mode",
+      "title_required": "请输入要查找的窗口标题文字。",
+      "remove_title": "移除上下文",
+      "remove_body": "移除上下文 {name} 及其配置？"
+    },
+    "driver": {
+      "turn_on": "开启 DialPad",
+      "turn_off": "关闭 DialPad",
+      "reload": "重新加载驱动",
+      "calibrate": "校准…",
+      "appearance": "外观…",
+      "setup": "设置向导…",
+      "failed_title": "驱动请求失败",
+      "requested": {
+        "toggle": "已请求切换；结果见状态栏。",
+        "reload": "已请求重新加载；结果见状态栏。"
+      }
+    },
+    "groups": {
+      "label": "组 {name} 的项目（{count}）· 选择该组后以列表显示",
+      "buttons": {
+        "add": "添加项目",
+        "rename": "重命名",
+        "remove": "移除",
+        "up": "上移",
+        "down": "下移",
+        "metadata": "项目元数据…"
+      },
+      "add_group_title": "添加组",
+      "add_item_title": "添加组项目",
+      "rename_title": "重命名组项目",
+      "name_label": "名称：",
+      "duplicate_body": "该组中已有同名项目。",
+      "remove_title": "移除组项目",
+      "remove_body": "移除项目 {name} 及其动作？"
+    },
+    "presets": {
+      "library_title": "功能库",
+      "packs_title": "应用预设包",
+      "search_placeholder": "筛选",
+      "preview_note": "预览内容就是将要添加的内容。命令和取值查询只会在驱动中运行。",
+      "add": "添加功能",
+      "apply_pack": "添加应用规则",
+      "pack_item": "{name}（{rule}）",
+      "replace_title": "替换应用规则",
+      "replace_body": "规则 {rule} 已存在。要用预设包替换其配置吗？"
+    },
+    "skins": {
+      "title": "浮窗外观",
+      "builtin_note": "内置皮肤不能修改；复制一份后再编辑。",
+      "duplicate": "复制",
+      "delete": "删除",
+      "name": "名称",
+      "menu_label": "菜单样式",
+      "shape_label": "转盘形状",
+      "tile_label": "项目形状",
+      "tile_size": "项目大小",
+      "shadow": "阴影",
+      "colors": "颜色",
+      "menu": {
+        "bubbles": "气泡",
+        "segments": "扇区"
+      },
+      "shape": {
+        "circle": "圆形",
+        "square": "方形",
+        "octagon": "八边形",
+        "knurled": "滚花",
+        "scalloped": "扇贝边",
+        "custom": "自定义轮廓"
+      },
+      "tile": {
+        "circle": "圆形",
+        "square": "方形",
+        "diamond": "菱形",
+        "hexagon": "六边形"
+      },
+      "palette": {
+        "accent": "强调色",
+        "surface_top": "表面顶部",
+        "surface_bottom": "表面底部",
+        "rim": "边缘",
+        "bubble": "项目",
+        "segment": "扇区",
+        "free_slot": "空位",
+        "track": "数值轨道",
+        "detent": "刻度",
+        "center_top": "中心顶部",
+        "center_bottom": "中心底部",
+        "text": "文字",
+        "muted": "次要文字",
+        "icon": "图标",
+        "icon_on_color": "强调色上的图标",
+        "pointer": "指针"
+      },
+      "overlay_group": "浮窗",
+      "position": "位置",
+      "scale": "缩放",
+      "skin_label": "皮肤",
+      "positions": {
+        "center": "屏幕中央",
+        "top": "顶部",
+        "bottom": "底部"
+      },
+      "save": "保存皮肤",
+      "use": "使用",
+      "close": "关闭",
+      "pick_color": "选择颜色",
+      "builtin_item": "{name}（内置）",
+      "current_item": "{name} · 使用中",
+      "copy_name": "{name} 副本",
+      "unnamed": "未命名皮肤",
+      "saved": "已保存 {name}。",
+      "save_failed": "无法保存皮肤",
+      "use_failed": "无法修改配置",
+      "used": "浮窗现在使用 {name}。",
+      "delete_current": "不能删除正在使用的皮肤；请先换用其他皮肤。",
+      "delete_body": "删除皮肤 {name}？"
+    },
+    "wizard": {
+      "title": "DialPad 设置",
+      "welcome_title": "欢迎",
+      "welcome_body": "本向导会为这台笔记本选择 DialPad 布局，并设置屏幕上转盘的外观。以后可以在管理器中修改所有设置。",
+      "layout_title": "布局",
+      "layout_subtitle": "布局描述转盘在触摸板上的位置及其功能。",
+      "suggested_item": "{identifier}（推荐）",
+      "suggestion": "推荐用于这台笔记本：{identifier}。",
+      "no_suggestion": "没有已知适用于这台笔记本的布局；请选择最接近的一个，之后再进行校准。",
+      "appearance_title": "外观",
+      "appearance_subtitle": "使用时转盘的外观。",
+      "finish_title": "完成",
+      "finish_body": "点击“完成”保存这些选择。驱动会自动采用；如果转盘与触摸板位置不一致，请使用“校准”。",
+      "no_layout": "请先选择布局。",
+      "failed": "设置失败"
     }
   },
   "overlay": {
@@ -533,5 +805,58 @@
     "release": "松开以选择",
     "list": "旋转移动，按中心选择",
     "back": "返回"
+  },
+  "presets": {
+    "categories": {
+      "system": "系统",
+      "navigation": "导航",
+      "media": "媒体",
+      "editing": "编辑",
+      "creative": "创作工具",
+      "launch": "启动器",
+      "groups": "组"
+    },
+    "functions": {
+      "volume": "音量",
+      "brightness": "亮度",
+      "keyboard_light": "键盘背光",
+      "mute": "静音",
+      "microphone": "麦克风",
+      "workspaces": "工作区",
+      "scroll": "滚动",
+      "horizontal_scroll": "横向滚动",
+      "zoom": "缩放",
+      "tabs": "标签页",
+      "history": "后退 / 前进",
+      "arrows": "左 / 右",
+      "up_down": "上 / 下",
+      "pages": "上一页 / 下一页",
+      "fullscreen": "全屏",
+      "tracks": "曲目",
+      "seek": "快进 / 快退",
+      "play_pause": "播放 / 暂停",
+      "undo_redo": "撤销 / 重做",
+      "font_size": "字号",
+      "copy": "复制",
+      "cut": "剪切",
+      "paste": "粘贴",
+      "select_all": "全选",
+      "find": "查找",
+      "save": "保存",
+      "brush_size": "笔刷大小",
+      "frame": "帧",
+      "timeline_zoom": "时间线缩放",
+      "shuttle": "穿梭",
+      "calculator": "计算器",
+      "terminal": "终端",
+      "files": "文件",
+      "screenshot": "截图",
+      "lock_screen": "锁屏",
+      "my_script": "我的脚本",
+      "apps": "应用",
+      "clipboard": "剪贴板",
+      "media_controls": "媒体控制",
+      "navigation_group": "导航"
+    }
   }
 }

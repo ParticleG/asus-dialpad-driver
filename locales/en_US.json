@@ -160,7 +160,8 @@
     "function": {
       "title": "Tool-ring function metadata — {name}",
       "note": "The display title and icon are what the tool-ring slice shows. A command-only function is valid. Rotation bindings are optional.",
-      "invalid_metadata": "Invalid metadata"
+      "invalid_metadata": "Invalid metadata",
+      "group_note": "A group shows its items as a list; it has no actions or command of its own."
     },
     "action": {
       "edit_title": "Edit shortcut action",
@@ -169,7 +170,8 @@
         "keys": "Keyboard combination",
         "relative": "Relative-axis events",
         "command": "Shell command",
-        "control": "Control / selection only"
+        "control": "Control / selection only",
+        "macro": "Macro (steps in order)"
       },
       "type_label": "Action type",
       "modifier_label": "Required modifier (optional)",
@@ -199,7 +201,10 @@
         "remove_relative": "Remove relative events before using keyboard mode",
         "command_required": "Enter a shell command, or choose a control-only action",
         "invalid": "Invalid action: {detail}"
-      }
+      },
+      "capture": "Capture keys…",
+      "modifier_tooltip": "Held key that selects this alternative; separate alternatives with | (any of them)",
+      "modifier_pair_tooltip": "Either side: {keys}"
     },
     "geometry": {
       "circle_center_x": "Circle center X",
@@ -219,6 +224,67 @@
       "order_named": "{count} named functions · {slices} slices clockwise from the top · {padding} empty padding slice(s) from slices_minimum_count = {minimum}",
       "order_single": "Single function / shared controls: no named tool-ring entries, so no slice carries a function label. Named functions in the Application rules & shortcuts tab become the tool-ring entries.",
       "static_note": "Static appearance only: commands, display-value queries, and conditional icon-query results are never run."
+    },
+    "capture": {
+      "title": "Capture keys",
+      "instructions": "Press the shortcut now. The keyboards are only read, nothing is blocked; the buttons here ignore the keyboard.",
+      "again": "Again",
+      "use": "Use these keys",
+      "cancel": "Cancel",
+      "unavailable": "Cannot read the keyboards: {error}. Your user needs read access to /dev/input (the “input” group) and python-libevdev.",
+      "no_keyboard": "no keyboard found",
+      "offline": "Key capture needs the Linux runtime adapter (not available offline)."
+    },
+    "icons": {
+      "title": "Choose an icon",
+      "choose": "Choose…",
+      "file": "File…",
+      "file_title": "Choose an icon file",
+      "file_filter": "Images (*.svg *.png)",
+      "name_label": "Icon",
+      "search_placeholder": "Filter icons"
+    },
+    "recorder": {
+      "title": "Record keys",
+      "keep_pauses": "Keep pauses as wait steps",
+      "stop": "Stop",
+      "again": "Record again",
+      "append": "Append",
+      "replace": "Replace steps",
+      "use": "Use these steps",
+      "unavailable_title": "Keyboards unavailable",
+      "countdown": "Recording starts in {seconds}… Switch to the program you want to record in.",
+      "recording": "Recording",
+      "recording_note": "Press the keys now. Recording stops by itself after {seconds} s without a key; use Stop to finish.",
+      "recorded": "Recorded",
+      "nothing": "No keys recorded",
+      "review": "Check the steps below, then use them."
+    },
+    "steps": {
+      "group": "Macro steps",
+      "note": "Steps run in order: keys are pressed and released, commands run in the background, waits pause (at most 60 s).",
+      "kind_column": "Step",
+      "value_column": "Keys, command or seconds",
+      "kind": {
+        "key": "Keys",
+        "wait": "Wait",
+        "command": "Command"
+      },
+      "add_events": "Add selected events as a step",
+      "add_wait": "Add wait",
+      "add_command": "Add command",
+      "remove": "Remove",
+      "up": "Up",
+      "down": "Down",
+      "record": "Record…",
+      "wait_item": "Wait {seconds} s",
+      "command_item": "Command: {command}",
+      "error": {
+        "empty_command": "a command step needs a command",
+        "empty_keys": "a keys step needs at least one event name",
+        "none": "A macro needs at least one step",
+        "row": "Step {row}: {detail}"
+      }
     }
   },
   "manager": {
@@ -324,7 +390,8 @@
         "modifier_prefix": "[{modifier}] {description}",
         "titled": "{index}. {title} · {description}",
         "plain": "{index}. {description}",
-        "hold": "\n{trigger} · hold {duration} s"
+        "hold": "\n{trigger} · hold {duration} s",
+        "macro": "Macro · {count} steps"
       },
       "triggers": {
         "release": "release",
@@ -341,7 +408,9 @@
         "rename": "Rename",
         "remove": "Remove",
         "move_up": "Move up",
-        "move_down": "Move down"
+        "move_down": "Move down",
+        "installed": "Installed app…",
+        "pack": "App pack…"
       },
       "mode": {
         "single": "Single function / shared controls",
@@ -374,7 +443,9 @@
         "rename": "Rename",
         "remove": "Remove",
         "up": "Up",
-        "down": "Down"
+        "down": "Down",
+        "library": "Library…",
+        "group": "Add group"
       },
       "metadata": "Command / display metadata…",
       "preview_ring": "Preview tool ring",
@@ -525,6 +596,207 @@
       "convert_title": "Execute trusted Python once for conversion?",
       "convert_body": "{path}\n\nThis will execute arbitrary Python as your user, including imports and side effects. Failure cannot undo those effects. Only proceed if you trust this file and its imports. The result becomes an unsaved JSON copy; the original remains unchanged. This does not enable dynamic Python in the driver.",
       "convert_failed_title": "Trusted conversion failed"
+    },
+    "ai": {
+      "button": "AI assistant…",
+      "tooltip": "Ask an AI assistant to change this layout and import its reply after review",
+      "title": "AI assistant",
+      "intro": "Describe the change, copy the prompt into any AI chat, then paste its complete reply below. The reply is checked like a layout file and every shell command it contains is listed before import.",
+      "request_placeholder": "For example: add a Krita rule with brush size and undo",
+      "copy_prompt": "Copy prompt",
+      "copied": "Prompt copied to the clipboard.",
+      "reply_label": "AI reply",
+      "reply_placeholder": "Paste the reply (JSON, optionally in a code block)",
+      "check": "Check reply",
+      "invalid": "The reply is not a usable layout: {error}",
+      "valid": "Valid layout with {rules} application rules and {commands} shell commands.",
+      "geometry_kept": "The reply changed the geometry; the current geometry is kept.",
+      "trust": "I have read every command above and want them in this layout",
+      "import": "Replace draft"
+    },
+    "apps": {
+      "title": "Add an installed application",
+      "note": "The rule is matched against the program path, then the window title. Edit it if the program runs under another name.",
+      "search_placeholder": "Filter applications",
+      "item": "{name} — {rule}",
+      "none_found": "No installed applications found",
+      "rule_label": "Rule",
+      "add": "Add rule"
+    },
+    "calibration": {
+      "title": "Calibrate the dial",
+      "intro": "Calibration measures where the dial is on your touchpad. Turn the DialPad on, press Start, then follow the steps with one finger.",
+      "ready": "Press Start to begin.",
+      "start": "Start",
+      "cancel": "Cancel calibration",
+      "save": "Save and use",
+      "close": "Close",
+      "step": "Step {index} of {total}: {text}",
+      "points": "{count} points in this stroke",
+      "messages": {
+        "trace_ring": "Trace the outer ring of the dial once, all the way round, then lift your finger.",
+        "trace_center": "Now trace the edge of the centre button once, then lift your finger.",
+        "finished": "Calibration finished. Save it to use the measured geometry.",
+        "cancelled": "Calibration cancelled."
+      },
+      "errors": {
+        "too_short": "That stroke was too short; trace again.",
+        "partial": "Go all the way round the circle.",
+        "not_round": "That was not round enough; trace the circle again.",
+        "not_center": "That was not the centre button; trace its edge.",
+        "timeout": "Calibration timed out."
+      },
+      "result": "Centre {circle_center_x}, {circle_center_y} · dial {circle_diameter} · centre button {center_button_diameter}",
+      "unavailable": "The driver is not reachable: {error}",
+      "save_failed": "Cannot save the calibration",
+      "saved": "Saved as {identifier} ({revision}) and requested; the status shows when the driver applies it."
+    },
+    "contexts": {
+      "label": "Window",
+      "tooltip": "A context replaces the rule's profile while the window title contains its text",
+      "all_windows": "Any window (rule profile)",
+      "item": "{name} — title contains {title}",
+      "add": "Add context…",
+      "edit": "Edit…",
+      "remove": "Remove",
+      "dialog_title": "Window-title context",
+      "dialog_note": "While the focused window's title contains the text (separate alternatives with |), this context's own profile is used.",
+      "name_label": "Name",
+      "title_label": "Title contains",
+      "title_placeholder": "Edit Mode|Sculpt Mode",
+      "title_required": "Enter the window-title text to look for.",
+      "remove_title": "Remove context",
+      "remove_body": "Remove the context {name} and its profile?"
+    },
+    "driver": {
+      "turn_on": "Turn DialPad on",
+      "turn_off": "Turn DialPad off",
+      "reload": "Reload driver",
+      "calibrate": "Calibrate…",
+      "appearance": "Appearance…",
+      "setup": "Setup wizard…",
+      "failed_title": "Driver request failed",
+      "requested": {
+        "toggle": "Switch requested; the status shows the result.",
+        "reload": "Reload requested; the status shows the result."
+      }
+    },
+    "groups": {
+      "label": "Items of the group {name} ({count}) · shown as a list after choosing the group",
+      "buttons": {
+        "add": "Add item",
+        "rename": "Rename",
+        "remove": "Remove",
+        "up": "Up",
+        "down": "Down",
+        "metadata": "Item metadata…"
+      },
+      "add_group_title": "Add group",
+      "add_item_title": "Add group item",
+      "rename_title": "Rename group item",
+      "name_label": "Name:",
+      "duplicate_body": "The group already has an item with this name.",
+      "remove_title": "Remove group item",
+      "remove_body": "Remove the item {name} and its actions?"
+    },
+    "presets": {
+      "library_title": "Function library",
+      "packs_title": "Application packs",
+      "search_placeholder": "Filter",
+      "preview_note": "The preview is exactly what is added. Commands and value queries run only in the driver.",
+      "add": "Add function",
+      "apply_pack": "Add application rule",
+      "pack_item": "{name} ({rule})",
+      "replace_title": "Replace application rule",
+      "replace_body": "The rule {rule} exists. Replace its profile with the pack?"
+    },
+    "skins": {
+      "title": "Overlay appearance",
+      "builtin_note": "Built-in skins cannot be changed; duplicate one to edit it.",
+      "duplicate": "Duplicate",
+      "delete": "Delete",
+      "name": "Name",
+      "menu_label": "Menu style",
+      "shape_label": "Dial shape",
+      "tile_label": "Item shape",
+      "tile_size": "Item size",
+      "shadow": "Shadow",
+      "colors": "Colours",
+      "menu": {
+        "bubbles": "Bubbles",
+        "segments": "Segments"
+      },
+      "shape": {
+        "circle": "Circle",
+        "square": "Square",
+        "octagon": "Octagon",
+        "knurled": "Knurled",
+        "scalloped": "Scalloped",
+        "custom": "Custom outline"
+      },
+      "tile": {
+        "circle": "Circle",
+        "square": "Square",
+        "diamond": "Diamond",
+        "hexagon": "Hexagon"
+      },
+      "palette": {
+        "accent": "Accent",
+        "surface_top": "Surface top",
+        "surface_bottom": "Surface bottom",
+        "rim": "Rim",
+        "bubble": "Item",
+        "segment": "Segment",
+        "free_slot": "Free slot",
+        "track": "Value track",
+        "detent": "Detent",
+        "center_top": "Centre top",
+        "center_bottom": "Centre bottom",
+        "text": "Text",
+        "muted": "Muted text",
+        "icon": "Icon",
+        "icon_on_color": "Icon on accent",
+        "pointer": "Pointer"
+      },
+      "overlay_group": "Overlay",
+      "position": "Position",
+      "scale": "Scale",
+      "skin_label": "Skin",
+      "positions": {
+        "center": "Centre of the screen",
+        "top": "Top",
+        "bottom": "Bottom"
+      },
+      "save": "Save skin",
+      "use": "Use",
+      "close": "Close",
+      "pick_color": "Choose a colour",
+      "builtin_item": "{name} (built-in)",
+      "current_item": "{name} · in use",
+      "copy_name": "{name} copy",
+      "unnamed": "Unnamed skin",
+      "saved": "Saved {name}.",
+      "save_failed": "Cannot save the skin",
+      "use_failed": "Cannot change the configuration",
+      "used": "The overlay now uses {name}.",
+      "delete_current": "The skin in use cannot be deleted; use another one first.",
+      "delete_body": "Delete the skin {name}?"
+    },
+    "wizard": {
+      "title": "DialPad setup",
+      "welcome_title": "Welcome",
+      "welcome_body": "This assistant chooses the DialPad layout for this laptop and the look of the on-screen dial. You can change everything later in the manager.",
+      "layout_title": "Layout",
+      "layout_subtitle": "The layout describes where the dial is on the touchpad and what it does.",
+      "suggested_item": "{identifier} (suggested)",
+      "suggestion": "Suggested for this laptop: {identifier}.",
+      "no_suggestion": "No layout is known for this laptop; choose the closest one and calibrate it afterwards.",
+      "appearance_title": "Appearance",
+      "appearance_subtitle": "How the dial looks while you use it.",
+      "finish_title": "Done",
+      "finish_body": "Finish to save these choices. The driver picks them up by itself; use Calibrate if the dial does not line up with your touchpad.",
+      "no_layout": "Choose a layout first.",
+      "failed": "Setup failed"
     }
   },
   "overlay": {
@@ -533,5 +805,58 @@
     "release": "Release to select",
     "list": "Turn to move, centre to choose",
     "back": "Back"
+  },
+  "presets": {
+    "categories": {
+      "system": "System",
+      "navigation": "Navigation",
+      "media": "Media",
+      "editing": "Editing",
+      "creative": "Creative tools",
+      "launch": "Launchers",
+      "groups": "Groups"
+    },
+    "functions": {
+      "volume": "Volume",
+      "brightness": "Brightness",
+      "keyboard_light": "Keyboard light",
+      "mute": "Mute",
+      "microphone": "Microphone",
+      "workspaces": "Workspaces",
+      "scroll": "Scroll",
+      "horizontal_scroll": "Horizontal scroll",
+      "zoom": "Zoom",
+      "tabs": "Tabs",
+      "history": "Back / Forward",
+      "arrows": "Left / Right",
+      "up_down": "Up / Down",
+      "pages": "Page up / down",
+      "fullscreen": "Full screen",
+      "tracks": "Tracks",
+      "seek": "Seek",
+      "play_pause": "Play / Pause",
+      "undo_redo": "Undo / Redo",
+      "font_size": "Font size",
+      "copy": "Copy",
+      "cut": "Cut",
+      "paste": "Paste",
+      "select_all": "Select all",
+      "find": "Find",
+      "save": "Save",
+      "brush_size": "Brush size",
+      "frame": "Frame",
+      "timeline_zoom": "Timeline zoom",
+      "shuttle": "Shuttle",
+      "calculator": "Calculator",
+      "terminal": "Terminal",
+      "files": "Files",
+      "screenshot": "Screenshot",
+      "lock_screen": "Lock screen",
+      "my_script": "My script",
+      "apps": "Apps",
+      "clipboard": "Clipboard",
+      "media_controls": "Media controls",
+      "navigation_group": "Navigation"
+    }
   }
 }

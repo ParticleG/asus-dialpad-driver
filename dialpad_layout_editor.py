@@ -8,19 +8,23 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 import math
+import re
+import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QPointF, QRectF, QSize, QSocketNotifier, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-    QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QMessageBox, QPushButton, QScrollArea,
+    QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QListView, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from dialpad_capture import IDLE_STOP_SECONDS, MODIFIER_PAIRS, combination, convert, describe_keys
 from dialpad_help import attach_help, help_button, show_context_help, with_help
 from dialpad_i18n import overlay_labels, tr
-from dialpad_layout import dumps_layout, event_names, normalize_document, parse_json
+from dialpad_icons import ICON_CHOICES
+from dialpad_layout import SCHEMA_VERSIONS, dumps_layout, event_names, normalize_document, parse_json
 from dialpad_overlay import BOX_HEIGHT, BOX_WIDTH, OverlayCanvas
 
 DIRECTIONS = ("center", "clockwise", "counterclockwise")
@@ -126,34 +130,6 @@ def function_names(profile):
     return [key for key in profile if key not in DIRECTIONS]
 
 
-def command_fields(document):
-    """Return executable fields for a trust warning, without inspecting code."""
-    found = []
-
-    def collect(value, path):
-        for field in ("command", "value"):
-            text = value.get(field)
-            if isinstance(text, str) and text:
-                found.append((f"{path}.{field}", text))
-
-    def actions(value, path):
-        values = [value] if isinstance(value, dict) else value
-        for index, action in enumerate(values):
-            collect(action, f"{path}[{index}]")
-
-    for rule, profile in document.get("app_shortcuts", {}).items():
-        for name, value in profile.items():
-            path = f"app_shortcuts.{rule}.{name}"
-            if name in DIRECTIONS:
-                actions(value, path)
-            else:
-                collect(value, path)
-                for direction in DIRECTIONS:
-                    if direction in value:
-                        actions(value[direction], f"{path}.{direction}")
-    return found
-
-
 def button(text, name, callback, parent=None):
     """Build a named push button from display text prepared by the caller."""
     result = QPushButton(text, parent)
@@ -186,7 +162,13 @@ class MetadataFields(QWidget):
             elif key == "icon":
                 edit.setPlaceholderText(tr("editor.metadata.icon_placeholder"))
             self.fields[key] = edit
-            form.addRow(tr(label), with_help(edit, key, self))
+            if key == "icon":
+                icon_row = QHBoxLayout()
+                icon_row.addWidget(with_help(edit, key, self), 1)
+                icon_row.addWidget(button(tr("editor.icons.choose"), "chooseIcon", self.choose_icon, self))
+                form.addRow(tr(label), icon_row)
+            else:
+                form.addRow(tr(label), with_help(edit, key, self))
             if key == "icon":
                 hint = QLabel(tr("editor.metadata.icon_hint"), self)
                 hint.setObjectName("iconInputHint")
@@ -232,6 +214,11 @@ class MetadataFields(QWidget):
         self._initial_threshold = self.threshold.value()
         self._initial_icons = self.icon_pairs()
 
+    def choose_icon(self):
+        dialog = IconPickerDialog(self.fields["icon"].text(), self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.fields["icon"].setText(dialog.value())
+
     def add_icon(self, key, value):
         row = self.icons.rowCount()
         self.icons.insertRow(row)
@@ -266,8 +253,315 @@ class MetadataFields(QWidget):
         return result
 
 
+class IconPickerDialog(QDialog):
+    """Themed symbolic icons, any theme icon name, or a local image file."""
+
+    def __init__(self, current="", parent=None):
+        super().__init__(parent)
+        self.setObjectName("iconPicker")
+        self.setWindowTitle(tr("editor.icons.title"))
+        self.resize(560, 520)
+        layout = QVBoxLayout(self)
+        self.search = QLineEdit(self)
+        self.search.setObjectName("iconSearch")
+        self.search.setPlaceholderText(tr("editor.icons.search_placeholder"))
+        layout.addWidget(self.search)
+        self.icons = QListWidget(self)
+        self.icons.setObjectName("iconChoices")
+        self.icons.setViewMode(QListView.ViewMode.IconMode)
+        self.icons.setIconSize(QSize(32, 32))
+        self.icons.setGridSize(QSize(120, 72))
+        self.icons.setResizeMode(QListView.ResizeMode.Adjust)
+        self.icons.setWordWrap(True)
+        for name in ICON_CHOICES:
+            symbolic = name + "-symbolic"
+            icon = QIcon.fromTheme(symbolic)
+            item = QListWidgetItem(icon if not icon.isNull() else QIcon.fromTheme(name), name, self.icons)
+            item.setData(Qt.ItemDataRole.UserRole, symbolic)
+            item.setToolTip(symbolic)
+        layout.addWidget(self.icons, 1)
+        form = QFormLayout()
+        self.name = QLineEdit(current, self)
+        self.name.setObjectName("iconName")
+        self.name.setPlaceholderText(tr("editor.metadata.icon_placeholder"))
+        row = QHBoxLayout()
+        row.addWidget(self.name, 1)
+        row.addWidget(button(tr("editor.icons.file"), "chooseIconFile", self.choose_file, self))
+        form.addRow(tr("editor.icons.name_label"), row)
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.search.textChanged.connect(self.filter)
+        self.icons.currentItemChanged.connect(
+            lambda item, _previous: item is not None and self.name.setText(item.data(Qt.ItemDataRole.UserRole)))
+        self.icons.itemDoubleClicked.connect(lambda _item: self.accept())
+
+    def filter(self, text):
+        text = text.casefold()
+        for index in range(self.icons.count()):
+            item = self.icons.item(index)
+            item.setHidden(text not in item.text().casefold())
+
+    def choose_file(self):
+        path, _filter = QFileDialog.getOpenFileName(self, tr("editor.icons.file_title"), "",
+                                                    tr("editor.icons.file_filter"))
+        if path:
+            self.name.setText(path)
+
+    def value(self):
+        return self.name.text().strip()
+
+
+class KeyboardFeed:
+    """A Linux ``KeyboardReader``'s events, delivered in the Qt event loop."""
+
+    def __init__(self, reader, on_event, parent):
+        self.reader = reader
+        self.on_event = on_event
+        self.error = ""
+        self.notifiers = {}
+        self.count = 0
+        if reader is None:
+            return
+        try:
+            self.count = reader.open()
+        except (OSError, ImportError, RuntimeError) as exc:
+            self.error = str(exc)
+            return
+        for fd in reader.fds():
+            notifier = QSocketNotifier(fd, QSocketNotifier.Type.Read, parent)
+            notifier.activated.connect(lambda *_args, fd=fd: self.readable(fd))
+            self.notifiers[fd] = notifier
+
+    def readable(self, fd):
+        for event in self.reader.read(fd):
+            self.on_event(*event)
+        if fd not in self.reader.fds() and fd in self.notifiers:
+            self.notifiers.pop(fd).setEnabled(False)
+
+    def close(self):
+        for notifier in self.notifiers.values():
+            notifier.setEnabled(False)
+        self.notifiers.clear()
+        if self.reader is not None:
+            self.reader.close()
+
+    def unavailable_text(self):
+        return tr("editor.capture.unavailable", error=self.error or tr("editor.capture.no_keyboard"))
+
+
+class _KeyboardDialog(QDialog):
+    """Keys are read from the keyboards, so they must never press its buttons."""
+
+    def _button(self, text, name, callback):
+        widget = button(text, name, callback, self)
+        widget.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        widget.setAutoDefault(False)
+        return widget
+
+    def keyPressEvent(self, event):
+        event.accept()
+
+    def keyReleaseEvent(self, event):
+        event.accept()
+
+    def done(self, result):
+        self.feed.close()
+        super().done(result)
+
+
+class KeyCaptureDialog(_KeyboardDialog):
+    """Press a shortcut; the first complete one becomes the action's key list."""
+
+    def __init__(self, reader, parent=None):
+        super().__init__(parent)
+        self.setObjectName("keyCapture")
+        self.setWindowTitle(tr("editor.capture.title"))
+        self.resize(460, 220)
+        self.events = []
+        self.keys = None
+        layout = QVBoxLayout(self)
+        self.note = QLabel(tr("editor.capture.instructions"), self)
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+        self.shown = QLabel("…", self)
+        self.shown.setObjectName("capturedKeys")
+        self.shown.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.shown.setStyleSheet("font-size: 18pt; padding: 12px;")
+        self.shown.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.shown, 1)
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(self._button(tr("editor.capture.again"), "captureAgain", self.again))
+        self.use = self._button(tr("editor.capture.use"), "useCapturedKeys", self.accept)
+        self.use.setEnabled(False)
+        row.addWidget(self.use)
+        row.addWidget(self._button(tr("editor.capture.cancel"), "cancelCapture", self.reject))
+        layout.addLayout(row)
+        self.feed = KeyboardFeed(reader, self.on_event, self)
+        if not self.feed.count:
+            self.note.setText(self.feed.unavailable_text())
+
+    def on_event(self, name, value, seconds):
+        if self.keys is not None:
+            return
+        self.events.append((name, value, seconds))
+        keys = combination(self.events)
+        if keys:
+            self.keys = keys
+            self.shown.setText(describe_keys(keys) + "\n" + " + ".join(keys))
+            self.use.setEnabled(True)
+
+    def again(self):
+        self.events = []
+        self.keys = None
+        self.shown.setText("…")
+        self.use.setEnabled(False)
+
+
+def describe_step(step):
+    if "wait" in step:
+        return tr("editor.steps.wait_item", seconds=step["wait"])
+    if "command" in step:
+        return tr("editor.steps.command_item", command=step["command"])
+    return describe_keys(step.get("key"))
+
+
+class MacroRecorderDialog(_KeyboardDialog):
+    """Counts down, records the keyboards' keys (nothing is grabbed), then
+    offers the steps; ``steps`` and ``replace`` hold the choice on accept."""
+
+    COUNTDOWN = 3
+
+    def __init__(self, reader, existing=0, parent=None):
+        super().__init__(parent)
+        self.setObjectName("macroRecorder")
+        self.setWindowTitle(tr("editor.recorder.title"))
+        self.resize(480, 520)
+        self.existing = existing
+        self.steps = []
+        self.replace = True
+        self.events = []
+        self.last_key = 0.0
+        self.remaining = self.COUNTDOWN
+        layout = QVBoxLayout(self)
+        self.big = QLabel(self)
+        self.big.setObjectName("recorderState")
+        self.big.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.big.setStyleSheet("font-size: 20pt; padding: 8px;")
+        layout.addWidget(self.big)
+        self.note = QLabel(self)
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+        self.pauses = QCheckBox(tr("editor.recorder.keep_pauses"), self)
+        self.pauses.setObjectName("keepPauses")
+        self.pauses.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.pauses.toggled.connect(self.refresh_steps)
+        layout.addWidget(self.pauses)
+        self.list = QListWidget(self)
+        self.list.setObjectName("recordedSteps")
+        self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        layout.addWidget(self.list, 1)
+        row = QHBoxLayout()
+        row.addStretch()
+        self.stop_button = self._button(tr("editor.recorder.stop"), "stopRecording", self.stop)
+        self.again_button = self._button(tr("editor.recorder.again"), "recordAgain", self.again)
+        self.append_button = self._button(tr("editor.recorder.append"), "appendRecording", lambda: self.finish(False))
+        self.use_button = self._button(tr("editor.recorder.replace") if existing else tr("editor.recorder.use"),
+                                       "useRecording", lambda: self.finish(True))
+        for widget in (self.stop_button, self.again_button, self.append_button, self.use_button):
+            row.addWidget(widget)
+        row.addWidget(self._button(tr("editor.capture.cancel"), "cancelRecording", self.reject))
+        layout.addLayout(row)
+        self.timer = QTimer(self)
+        self.timer.setInterval(250)
+        self.timer.timeout.connect(self.tick)
+        self.feed = KeyboardFeed(reader, self.on_event, self)
+        self.state = "countdown" if self.feed.count else "unavailable"
+        self._next_second = None
+        if self.feed.count:
+            self.timer.start()
+        self.show_state()
+
+    def show_state(self):
+        recorded = self.recorded()
+        if self.state == "unavailable":
+            self.big.setText(tr("editor.recorder.unavailable_title"))
+            self.note.setText(self.feed.unavailable_text())
+        elif self.state == "countdown":
+            self.big.setText(str(max(self.remaining, 1)))
+            self.note.setText(tr("editor.recorder.countdown", seconds=max(self.remaining, 1)))
+        elif self.state == "recording":
+            self.big.setText(tr("editor.recorder.recording"))
+            self.note.setText(tr("editor.recorder.recording_note", seconds=IDLE_STOP_SECONDS))
+        else:
+            self.big.setText(tr("editor.recorder.recorded") if recorded else tr("editor.recorder.nothing"))
+            self.note.setText(tr("editor.recorder.review") if recorded else "")
+        stopped = self.state == "stopped"
+        self.stop_button.setVisible(self.state in ("countdown", "recording"))
+        self.again_button.setVisible(stopped)
+        self.append_button.setVisible(stopped and bool(recorded) and bool(self.existing))
+        self.use_button.setVisible(stopped and bool(recorded))
+        self.refresh_steps()
+
+    def recorded(self):
+        return convert(self.events, self.pauses.isChecked())
+
+    def refresh_steps(self):
+        self.list.clear()
+        self.list.addItems([describe_step(step) for step in self.recorded()])
+        self.list.scrollToBottom()
+
+    def tick(self, now=None):
+        now = time.monotonic() if now is None else now
+        if self._next_second is None:
+            self._next_second = now + 1
+        if self.state == "countdown" and now >= self._next_second:
+            self.remaining -= 1
+            self._next_second += 1
+            if self.remaining <= 0:
+                self.events = []
+                self.last_key = now
+                self.state = "recording"
+            self.show_state()
+        elif self.state == "recording" and now - self.last_key >= IDLE_STOP_SECONDS:
+            self.stop()
+
+    def on_event(self, name, value, seconds):
+        if self.state != "recording":
+            return
+        self.events.append((name, value, seconds))
+        if value == 1:
+            self.last_key = time.monotonic()
+            self.refresh_steps()
+
+    def stop(self):
+        self.timer.stop()
+        self.state = "stopped"
+        self.show_state()
+
+    def again(self):
+        self.events = []
+        self.remaining = self.COUNTDOWN
+        self._next_second = None
+        self.state = "countdown"
+        self.timer.start()
+        self.show_state()
+
+    def finish(self, replace):
+        self.steps = self.recorded()
+        self.replace = replace
+        self.accept()
+
+    def done(self, result):
+        self.timer.stop()
+        super().done(result)
+
+
 class FunctionDialog(QDialog):
-    def __init__(self, name, original, parent=None):
+    def __init__(self, name, original, parent=None, *, group=False):
         super().__init__(parent)
         self.setObjectName("functionDialog")
         self.setWindowTitle(tr("editor.function.title", name=name))
@@ -275,9 +569,9 @@ class FunctionDialog(QDialog):
         self.original = deepcopy(original)
         self.result_value = None
         layout = QVBoxLayout(self)
-        self.metadata = MetadataFields(original, self, command=True)
+        self.metadata = MetadataFields(original, self, command=not group)
         layout.addWidget(self.metadata)
-        note = QLabel(tr("editor.function.note"))
+        note = QLabel(tr("editor.function.group_note") if group else tr("editor.function.note"))
         note.setWordWrap(True)
         layout.addWidget(note)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -302,16 +596,60 @@ class FunctionDialog(QDialog):
         super().accept()
 
 
-class ActionDialog(QDialog):
-    """Edit all supported action kinds without inventing dummy key bindings."""
+STEP_KINDS = ("key", "wait", "command")
 
-    def __init__(self, original=None, parent=None):
+
+def step_text(step):
+    """A macro step as the steps table shows it: kind and editable value text."""
+    if "wait" in step:
+        return "wait", f"{step['wait']:g}"
+    if "command" in step:
+        return "command", step["command"]
+    keys = step.get("key", [])
+    keys = [keys] if isinstance(keys, str) else keys
+    values = step.get("value")
+    if isinstance(values, list):
+        return "key", " + ".join(f"{key}:{value}" for key, value in zip(keys, values))
+    return "key", " + ".join(keys)
+
+
+def parse_step(kind, text):
+    """The step for a table row; ValueError for text that cannot be one."""
+    text = text.strip()
+    if kind == "wait":
+        return {"wait": float(text)}
+    if kind == "command":
+        if not text:
+            raise ValueError(tr("editor.steps.error.empty_command"))
+        return {"command": text}
+    parts = [part.strip() for part in text.split("+") if part.strip()]
+    if not parts:
+        raise ValueError(tr("editor.steps.error.empty_keys"))
+    if any(":" in part for part in parts):
+        names, values = [], []
+        for part in parts:
+            name, _sep, value = part.partition(":")
+            names.append(name.strip())
+            values.append(int(value))
+        return {"key": names, "value": values}
+    return {"key": parts[0] if len(parts) == 1 else parts}
+
+
+class ActionDialog(QDialog):
+    """Edit all supported action kinds without inventing dummy key bindings.
+
+    ``keyboard_reader`` makes a Linux ``KeyboardReader`` for key capture and
+    macro recording; without it those buttons stay disabled.
+    """
+
+    def __init__(self, original=None, parent=None, *, keyboard_reader=None):
         super().__init__(parent)
         self.setObjectName("actionDialog")
         self.setWindowTitle(tr("editor.action.edit_title") if original is not None
                             else tr("editor.action.add_title"))
-        self.resize(760, 790)
+        self.resize(760, 860)
         self.original = deepcopy(original or {})
+        self.keyboard_reader = keyboard_reader
         self.result_value = None
         layout = QVBoxLayout(self)
         scroll = QScrollArea(self)
@@ -324,13 +662,18 @@ class ActionDialog(QDialog):
         for title, kind in [(tr("editor.action.kind.keys"), "keys"),
                             (tr("editor.action.kind.relative"), "relative"),
                             (tr("editor.action.kind.command"), "command"),
+                            (tr("editor.action.kind.macro"), "macro"),
                             (tr("editor.action.kind.control"), "control")]:
             self.kind.addItem(title, kind)
         keys = self.original.get("key", [])
         if isinstance(keys, str):
             keys = [keys]
-        current_kind = ("relative" if keys and keys[0].startswith("REL_") else "keys") if keys else (
-            "command" if "command" in self.original else "control")
+        if "steps" in self.original:
+            current_kind = "macro"
+        elif keys:
+            current_kind = "relative" if keys[0].startswith("REL_") else "keys"
+        else:
+            current_kind = "command" if "command" in self.original else "control"
         self.kind.setCurrentIndex(self.kind.findData(current_kind))
         form.addRow(tr("editor.action.type_label"), with_help(self.kind, "action_type", self))
         self.modifier = QComboBox(self)
@@ -338,9 +681,19 @@ class ActionDialog(QDialog):
         self.modifier.setEditable(True)
         self.modifier.addItem("")
         self.modifier.addItems([name for name in event_names() if name.startswith("KEY_")])
-        self.modifier.setCurrentText(self.original.get("modifier", ""))
+        modifier = self.original.get("modifier", "")
+        self._initial_modifier = " | ".join(modifier) if isinstance(modifier, list) else modifier
+        self.modifier.setCurrentText(self._initial_modifier)
         self.modifier.completer().setFilterMode(Qt.MatchFlag.MatchContains)
-        form.addRow(tr("editor.action.modifier_label"), with_help(self.modifier, "modifier", self))
+        self.modifier.setToolTip(tr("editor.action.modifier_tooltip"))
+        modifier_row = QHBoxLayout()
+        modifier_row.addWidget(with_help(self.modifier, "modifier", self), 1)
+        for word, pair in MODIFIER_PAIRS.items():
+            quick = button(word.capitalize(), "modifier_" + word,
+                           lambda _checked=False, pair=pair: self.modifier.setCurrentText(" | ".join(pair)), self)
+            quick.setToolTip(tr("editor.action.modifier_pair_tooltip", keys=" | ".join(pair)))
+            modifier_row.addWidget(quick)
+        form.addRow(tr("editor.action.modifier_label"), modifier_row)
         self.trigger = QComboBox(self)
         self.trigger.setObjectName("actionTrigger")
         # Display labels use explicit keys; the stored layout value stays canonical.
@@ -373,6 +726,8 @@ class ActionDialog(QDialog):
         self.catalog.setMinimumHeight(140)
         catalog_column.addWidget(with_help(self.catalog, "events", self))
         catalog_column.addWidget(button(tr("editor.action.add_event"), "addEvent", self.add_selected_event))
+        self.capture_button = button(tr("editor.action.capture"), "captureKeys", self.capture_keys)
+        catalog_column.addWidget(self.capture_button)
         event_layout.addLayout(catalog_column, 1)
         selected_column = QVBoxLayout()
         self.events = QTableWidget(0, 2, self)
@@ -387,12 +742,47 @@ class ActionDialog(QDialog):
         event_controls.addWidget(button(tr("editor.action.event_up"), "eventUp", lambda: self.move_event(-1)))
         event_controls.addWidget(button(tr("editor.action.event_down"), "eventDown", lambda: self.move_event(1)))
         selected_column.addLayout(event_controls)
+        self.events_to_step = button(tr("editor.steps.add_events"), "addEventsStep", self.add_events_step)
+        selected_column.addWidget(self.events_to_step)
         event_layout.addLayout(selected_column, 1)
         body.addWidget(self.event_group)
         values = self.original.get("value", [])
-        for index, key in enumerate(keys):
-            value = values[index] if isinstance(values, list) and index < len(values) else 1
-            self.add_event(key, value)
+        if current_kind != "macro":
+            for index, key in enumerate(keys):
+                value = values[index] if isinstance(values, list) and index < len(values) else 1
+                self.add_event(key, value)
+        self.steps_group = QGroupBox(tr("editor.steps.group"), self)
+        steps_layout = QVBoxLayout(self.steps_group)
+        steps_note = QLabel(tr("editor.steps.note"), self)
+        steps_note.setWordWrap(True)
+        steps_layout.addWidget(steps_note)
+        self.steps = QTableWidget(0, 2, self)
+        self.steps.setObjectName("macroSteps")
+        self.steps.setHorizontalHeaderLabels([tr("editor.steps.kind_column"), tr("editor.steps.value_column")])
+        self.steps.horizontalHeader().setStretchLastSection(True)
+        self.steps.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.steps.setMinimumHeight(150)
+        steps_layout.addWidget(self.steps)
+        step_controls = QHBoxLayout()
+        step_controls.addWidget(button(tr("editor.steps.add_wait"), "addWaitStep",
+                                       lambda: self.add_step({"wait": 0.2}, edited=True)))
+        step_controls.addWidget(button(tr("editor.steps.add_command"), "addCommandStep",
+                                       lambda: self.add_step({"command": ""}, edited=True)))
+        step_controls.addWidget(button(tr("editor.steps.remove"), "removeStep", self.remove_step))
+        step_controls.addWidget(button(tr("editor.steps.up"), "stepUp", lambda: self.move_step(-1)))
+        step_controls.addWidget(button(tr("editor.steps.down"), "stepDown", lambda: self.move_step(1)))
+        self.record_button = button(tr("editor.steps.record"), "recordMacro", self.record_macro)
+        step_controls.addWidget(self.record_button)
+        steps_layout.addLayout(step_controls)
+        body.addWidget(self.steps_group)
+        for step in self.original.get("steps", []) if isinstance(self.original.get("steps"), list) else []:
+            self.add_step(step)
+        self._steps_edited = False
+        self.steps.itemChanged.connect(self._mark_steps_edited)
+        for widget in (self.capture_button, self.record_button):
+            widget.setEnabled(keyboard_reader is not None)
+            if keyboard_reader is None:
+                widget.setToolTip(tr("editor.capture.offline"))
         self.metadata = MetadataFields(self.original, self, relative=current_kind == "relative")
         metadata_box = QGroupBox(tr("editor.action.metadata_group"), self)
         QVBoxLayout(metadata_box).addWidget(self.metadata)
@@ -420,14 +810,19 @@ class ActionDialog(QDialog):
     def filter_events(self):
         self.catalog.clear()
         prefix = "REL_" if self.kind.currentData() == "relative" else ("KEY_", "BTN_")
+        if self.kind.currentData() == "macro":
+            prefix = ("KEY_", "BTN_", "REL_")
         search = self.search.text().casefold()
         self.catalog.addItems([name for name in event_names() if name.startswith(prefix) and search in name.casefold()])
 
     def kind_changed(self):
-        relative = self.kind.currentData() == "relative"
-        self.event_group.setEnabled(self.kind.currentData() in ("keys", "relative"))
-        self.events.setColumnHidden(1, not relative)
-        self.command.setEnabled(self.kind.currentData() != "control")
+        kind = self.kind.currentData()
+        relative = kind == "relative"
+        self.event_group.setEnabled(kind in ("keys", "relative", "macro"))
+        self.events.setColumnHidden(1, not relative and kind != "macro")
+        self.events_to_step.setVisible(kind == "macro")
+        self.steps_group.setVisible(kind == "macro")
+        self.command.setEnabled(kind not in ("control", "macro"))
         self.metadata.fields["value"].setEnabled(not relative)
         self.filter_events()
 
@@ -458,6 +853,11 @@ class ActionDialog(QDialog):
         return [(self.events.item(row, 0).text(), int(self.events.cellWidget(row, 1).text()))
                 for row in range(self.events.rowCount())]
 
+    def set_events(self, names):
+        self.events.setRowCount(0)
+        for name in names:
+            self.add_event(name)
+
     def move_event(self, offset):
         index = self.events.currentRow()
         try:
@@ -473,11 +873,106 @@ class ActionDialog(QDialog):
             self.add_event(name, value)
         self.events.selectRow(index + offset)
 
+    def capture_keys(self):
+        if self.keyboard_reader is None:
+            return
+        dialog = KeyCaptureDialog(self.keyboard_reader(), self)
+        if dialog.exec() != QDialog.DialogCode.Accepted or not dialog.keys:
+            return
+        if self.kind.currentData() not in ("keys", "macro"):
+            self.kind.setCurrentIndex(self.kind.findData("keys"))
+        self.set_events(dialog.keys)
+
+    # --- macro steps ---------------------------------------------------------------
+
+    def _mark_steps_edited(self, *unused):
+        self._steps_edited = True
+
+    def add_step(self, step, *, edited=False):
+        kind, text = step_text(step)
+        row = self.steps.rowCount()
+        self.steps.blockSignals(True)
+        self.steps.insertRow(row)
+        selector = QComboBox(self.steps)
+        selector.setObjectName("stepKind")
+        for name in STEP_KINDS:
+            selector.addItem(tr(f"editor.steps.kind.{name}"), name)
+        selector.setCurrentIndex(selector.findData(kind))
+        selector.currentIndexChanged.connect(self._mark_steps_edited)
+        self.steps.setCellWidget(row, 0, selector)
+        self.steps.setItem(row, 1, QTableWidgetItem(text))
+        self.steps.blockSignals(False)
+        self.steps.selectRow(row)
+        if edited:
+            self._steps_edited = True
+
+    def step_rows(self):
+        return [(self.steps.cellWidget(row, 0).currentData(), self.steps.item(row, 1).text())
+                for row in range(self.steps.rowCount())]
+
+    def set_step_rows(self, rows):
+        self.steps.setRowCount(0)
+        for kind, text in rows:
+            self.add_step({"command": text})
+            row = self.steps.rowCount() - 1
+            self.steps.cellWidget(row, 0).setCurrentIndex(STEP_KINDS.index(kind))
+        self._steps_edited = True
+
+    def step_values(self):
+        result = []
+        for index, (kind, text) in enumerate(self.step_rows()):
+            try:
+                result.append(parse_step(kind, text))
+            except ValueError as exc:
+                raise ValueError(tr("editor.steps.error.row", row=index + 1, detail=exc)) from exc
+        return result
+
+    def remove_step(self):
+        if self.steps.currentRow() >= 0:
+            self.steps.removeRow(self.steps.currentRow())
+            self._steps_edited = True
+
+    def move_step(self, offset):
+        index = self.steps.currentRow()
+        rows = self.step_rows()
+        if index < 0 or not 0 <= index + offset < len(rows):
+            return
+        rows[index], rows[index + offset] = rows[index + offset], rows[index]
+        self.set_step_rows(rows)
+        self.steps.selectRow(index + offset)
+
+    def add_events_step(self):
+        try:
+            pairs = self.event_pairs()
+        except ValueError:
+            self.error.setText(tr("editor.action.error.signed_integers"))
+            return
+        if not pairs:
+            self.error.setText(tr("editor.action.error.no_events"))
+            return
+        names = [name for name, _value in pairs]
+        if any(name.startswith("REL_") for name in names):
+            step = {"key": names, "value": [value for _name, value in pairs]}
+        else:
+            step = {"key": names[0] if len(names) == 1 else names}
+        self.add_step(step, edited=True)
+        self.events.setRowCount(0)
+        self.error.clear()
+
+    def record_macro(self):
+        if self.keyboard_reader is None:
+            return
+        dialog = MacroRecorderDialog(self.keyboard_reader(), self.steps.rowCount(), self)
+        if dialog.exec() != QDialog.DialogCode.Accepted or not dialog.steps:
+            return
+        rows = [] if dialog.replace else self.step_rows()
+        self.set_step_rows(rows + [step_text(step) for step in dialog.steps])
+
     def accept(self):
         try:
             result = deepcopy(self.original)
             kind = self.kind.currentData()
-            pairs = self.event_pairs()
+            pairs = self.event_pairs() if kind != "macro" else []
             if kind in ("keys", "relative"):
                 keys = [key for key, _value in pairs]
                 if not keys:
@@ -496,7 +991,14 @@ class ActionDialog(QDialog):
                 result.pop("key", None)
                 if isinstance(result.get("value"), list):
                     result.pop("value")
-            command = self.command.text() if kind != "control" else ""
+            if kind == "macro":
+                if self._steps_edited or self._initial_kind != "macro":
+                    result["steps"] = self.step_values()
+                if not result.get("steps"):
+                    raise ValueError(tr("editor.steps.error.none"))
+            else:
+                result.pop("steps", None)
+            command = self.command.text() if kind not in ("control", "macro") else ""
             command_changed = command != self.original.get("command", "") or kind != self._initial_kind
             if command_changed:
                 if command:
@@ -505,10 +1007,13 @@ class ActionDialog(QDialog):
                     result.pop("command", None)
             if kind == "command" and not command and (command_changed or "command" not in self.original):
                 raise ValueError(tr("editor.action.error.command_required"))
-            if self.modifier.currentText():
-                result["modifier"] = self.modifier.currentText()
-            else:
-                result.pop("modifier", None)
+            modifier = self.modifier.currentText().strip()
+            if modifier != self._initial_modifier.strip():
+                names = [name for name in re.split(r"[|,\s]+", modifier) if name]
+                if not names:
+                    result.pop("modifier", None)
+                else:
+                    result["modifier"] = names[0] if len(names) == 1 else names
             if self.trigger.currentData() != self.original.get("trigger", "release"):
                 result["trigger"] = self.trigger.currentData()
             if self.duration.value() != self._initial_duration:
@@ -517,7 +1022,7 @@ class ActionDialog(QDialog):
             # Validate in a minimal complete document using the same validator; its
             # original message is retained as the appended detail.
             try:
-                normalize_document({"schema_version": 1, "geometry": {
+                normalize_document({"schema_version": SCHEMA_VERSIONS[-1], "geometry": {
                     "circle_center_x": 100, "circle_center_y": 100, "circle_diameter": 100,
                     "center_button_diameter": 40, "top_right_icon_width": 20, "top_right_icon_height": 20,
                 }, "app_shortcuts": {"none": {"center": [self.result_value]}}})

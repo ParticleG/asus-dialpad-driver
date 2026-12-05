@@ -25,6 +25,7 @@ python3Packages.buildPythonPackage {
         (fs.fileFilter (f: f.hasExt "py" || f.hasExt "json") ../.)
         ../layouts
         ../laptop_dialpad_layouts
+        ../laptop_touchpad_dialpad_layouts.csv
       ];
     };
 
@@ -86,8 +87,9 @@ EOF
     chmod +x "$out/bin/asus-dialpad-layout"
 
     ${lib.optionalString layoutManagerSupport ''
-      install -m644 dialpad_layout_manager.py dialpad_layout_editor.py dialpad_overlay.py \
-        dialpad_painter.py dialpad_help.py dialpad_i18n.py "$data/"
+      install -m644 dialpad_layout_manager.py dialpad_layout_editor.py dialpad_manager_dialogs.py \
+        dialpad_presets.py dialpad_capture.py dialpad_overlay.py dialpad_painter.py dialpad_help.py \
+        dialpad_i18n.py laptop_dialpad_layouts laptop_touchpad_dialpad_layouts.csv "$data/"
       mkdir -p "$data/locales"
       install -m644 locales/en_US.json locales/zh_CN.json locales/zh_TW.json "$data/locales/"
       cat > "$out/bin/asus-dialpad-layout-manager" <<EOF
