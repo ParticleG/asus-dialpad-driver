@@ -52,7 +52,9 @@ from dialpad_desktop import (
     compositor_backends, kwin_script_path, plasma5_backend, send_events_methods,
     uses_gnome_input_sources,
 )
-from dialpad_gesture import scroll_acceleration_multiplier, select_dial_touch, slice_index
+from dialpad_gesture import (
+    MT_TOOL_PALM, CalibrationSession, scroll_acceleration_multiplier, select_dial_touch, slice_index,
+)
 from dialpad_passthrough import TouchpadPassthrough
 from dialpad_runtime import (
     CONTACT_KEYS, CandidateError, Geometry, PreparedLayout, RuntimeOwner,
@@ -959,6 +961,8 @@ def claimed_geometry():
 
 def owns_contact(x, y):
     """Whether a contact touching down at x, y never reaches the pointer."""
+    if calibrating():
+        return True
     return x is not None and y is not None and dial_claims(claimed_geometry(), x, y)
 
 
@@ -973,7 +977,7 @@ def stop_passthrough():
 
 def update_touchpad_owner():
     """Grab the touchpad while the DialPad is on, switching only between touches."""
-    wanted = bool(dialpad)
+    wanted = bool(dialpad) or calibrating()
     if passthrough is None or passthrough.grabbed == wanted or not runtime.contacts.idle:
         return
     try:
@@ -983,6 +987,94 @@ def update_touchpad_owner():
         log.warning("Cannot %s the touchpad; touches on the dial may move the pointer",
                     "grab" if wanted else "release", exc_info=True)
         stop_passthrough()
+
+
+# The last guided calibration; its state() is what the status endpoint shows.
+calibration = None
+calibration_status = None
+
+
+def calibrating():
+    return calibration is not None and not calibration.finished
+
+
+def publish_calibration():
+    global calibration_status
+    calibration_status = calibration.state()
+
+
+def start_calibration(now):
+    global calibration
+    finish_gesture(now, cancelled=True)
+    calibration = CalibrationSession(now)
+    publish_calibration()
+    log.info("Calibration started: trace the ring, then the centre button")
+
+
+def end_calibration(error=""):
+    """Cancel a running calibration; a finger still down is then nobody's gesture."""
+    if calibrating():
+        calibration.cancelled = True
+        calibration.error = error
+        publish_calibration()
+        runtime.contacts.awaiting_release = runtime.contacts.touching
+
+
+def calibration_frame(now):
+    """While calibrating every touch is a stroke to measure, never a gesture."""
+    contacts = runtime.contacts
+    if not contacts.synchronized or not contacts.frame_complete:
+        return
+    if calibration.expired(now):
+        end_calibration("timeout")
+        return
+    fingers = [(tracking_id, x, y) for tracking_id, (x, y, tool, _) in contacts.touches().items()
+               if tool != MT_TOOL_PALM and x is not None and y is not None]
+    if fingers:
+        _, x, y = min(fingers)
+        if calibration.add_point(x, y):
+            publish_calibration()
+    elif not contacts.touching and calibration.points:
+        calibration.finish_stroke()
+        publish_calibration()
+        if calibration.done:
+            log.info("Calibration finished: %s", calibration.result())
+
+
+def touch_frame(now):
+    if calibrating():
+        calibration_frame(now)
+    else:
+        process_touch_frame(now)
+
+
+def handle_control(operation, now):
+    """A control request from the status endpoint, on the touchpad thread."""
+    if operation == "toggle":
+        toggle_top_right_icon(dialpad)
+    elif operation == "enable" and not dialpad:
+        activate_dialpad()
+    elif operation == "disable" and dialpad:
+        deactivate_dialpad()
+    elif operation == "calibrate-start":
+        start_calibration(now)
+    elif operation == "calibrate-cancel":
+        end_calibration("cancelled")
+
+
+def control_request(operation):
+    """Status-endpoint thread: queue the operation; the reply only accepts it."""
+    if operation == "reload":
+        return {"accepted": True, "generation": runtime.request()}
+    runtime.submit("control", operation)
+    return {"accepted": True}
+
+
+def driver_status():
+    status = runtime.status()
+    status.update(enabled=bool(dialpad), calibration=calibration_status,
+                  pointer_passthrough=passthrough is not None and passthrough.grabbed)
+    return status
 
 
 def process_touch_frame(now):
@@ -1151,6 +1243,8 @@ def listen_touchpad_events():
             for kind, value in runtime.messages():
                 if kind == "pressed_keys":
                     pressed_keys = value
+                elif kind == "control":
+                    handle_control(value, time())
             # Drain actual nonblocking input before examining the commit boundary.
             try:
                 for event in d_t.events():
@@ -1162,11 +1256,11 @@ def listen_touchpad_events():
                     if event.matches(EV_SYN.SYN_REPORT):
                         if passthrough is not None:
                             passthrough.flush(owns_contact)
-                        process_touch_frame(last_event_time)
+                        touch_frame(last_event_time)
             except device.EventsDroppedException:
                 synchronize_touchpad()
             # Held icon/center timers still work when the finger stops moving.
-            process_touch_frame(time())
+            touch_frame(time())
             if (runtime.contacts.idle and disable_due_inactivity_time and dialpad and
                     last_event_time and time() > last_event_time + disable_due_inactivity_time):
                 deactivate_dialpad()
@@ -1584,7 +1678,7 @@ try:
                            dispose_device=close_virtual_device)
     if os.environ.get("XDG_RUNTIME_DIR"):
         # Unsafe endpoints and duplicate owners are fatal, not silent fallbacks.
-        status_server = StatusServer(config_file_dir, runtime.status)
+        status_server = StatusServer(config_file_dir, driver_status, control_request)
         status_server.start()
     else:
         log.warning("XDG_RUNTIME_DIR is unset; live layout status is unavailable")

@@ -24,6 +24,7 @@ FUNCTIONS = {
     "dial_claims", "claimed_geometry", "owns_contact", "update_touchpad_owner", "stop_passthrough",
     "center_action", "rotation_action", "gesture_feedback", "gesture_modifiers",
     "active_function", "group_feedback", "highlight_group_entry", "choose_group_entry",
+    "touch_frame", "calibrating",
     "listen_keyboard_events",
 }
 TREE = ast.parse(SOURCE.read_text(encoding="utf-8"), filename=str(SOURCE))
@@ -189,7 +190,7 @@ class InputRecoveryTests(unittest.TestCase):
             "request_action_metadata": mock.Mock(), "request_ring_metadata": mock.Mock(),
             "send_to_socket": mock.Mock(), "toggle_top_right_icon": mock.Mock(),
             "are_modifier_keys_pressed": mock.Mock(return_value=True),
-            "deactivate_dialpad": mock.Mock(), "passthrough": None,
+            "deactivate_dialpad": mock.Mock(), "passthrough": None, "calibration": None,
         }
         exec(CODE, namespace)
         namespace["d_t"] = touchpad = FakeTouchpad(namespace, script)

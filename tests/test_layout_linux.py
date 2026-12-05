@@ -20,10 +20,10 @@ from dialpad_layout import (
     revision_bytes, save_layout,
 )
 from dialpad_layout_linux import (
-    LoadedLayout, StatusServer, activate_layout, compile_layout, get_status,
+    CALIBRATED_FIELDS, LoadedLayout, StatusServer, activate_layout, compile_layout, get_status,
     initialize_config, load_layout, load_recovery, load_trusted_python,
-    read_config, remove_user_layout, requested_layout, save_recovery, update_config,
-    validate_device_geometry, select_keyboard_device, read_gnome_input_source,
+    read_config, remove_user_layout, requested_layout, save_calibration, save_recovery, send_control,
+    update_config, validate_device_geometry, select_keyboard_device, read_gnome_input_source,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -410,13 +410,15 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(original.path.stat().st_ino, inode)
         self.assertEqual(get_status(directory)["instance_id"], "first")
 
-    def test_status_is_read_only_and_offline_is_not_applied(self):
+    def test_unsupported_operations_are_rejected_and_offline_is_not_applied(self):
         directory, server = self.server("first")
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.connect(str(server.path))
             client.sendall(b'{"op":"activate","layout":"unwanted"}\n')
             response = json.loads(client.recv(4096))
-        self.assertIn("read-only", response["error"])
+        self.assertIn("Unsupported", response["error"])
+        with self.assertRaisesRegex(RuntimeError, "Unsupported"):
+            send_control(directory, "toggle")  # This server takes no control operations.
         self.assertEqual(get_status(directory)["applied"]["identifier"], "copy")
         server.close()
         with self.assertRaises(OSError):
@@ -427,6 +429,18 @@ class StatusTests(unittest.TestCase):
         server.path.chmod(0o660)
         with self.assertRaises(PermissionError):
             get_status(directory)
+
+    def test_control_operations_reach_the_driver_and_are_only_accepted(self):
+        directory = self.directory / "controlled"
+        received = []
+        server = StatusServer(directory, lambda: {"instance_id": "live"},
+                              lambda operation: received.append(operation) or {"accepted": True}).start()
+        self.addCleanup(server.close)
+        self.assertEqual(send_control(directory, "calibrate-start"), {"accepted": True})
+        self.assertEqual(get_status(directory)["instance_id"], "live")
+        self.assertEqual(received, ["calibrate-start"])
+        with self.assertRaises(ValueError):
+            send_control(directory, "shutdown")
 
     def removal_fixture(self):
         config = self.directory / "config"
@@ -507,6 +521,41 @@ class StatusTests(unittest.TestCase):
             remove_user_layout(config, original.source, original.revision, config,
                                instance_id="live", replacement=("replacement", replacement.revision))
         self.assertTrue(original.source.path.exists())
+
+
+class CalibrationSaveTests(unittest.TestCase):
+    GEOMETRY = {"circle_center_x": 600, "circle_center_y": 580, "circle_diameter": 900,
+                "center_button_diameter": 350}
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.config = Path(self.temporary.name)
+        (self.config / "layouts").mkdir()
+
+    def test_a_builtin_gets_an_overriding_user_copy_that_later_saves_update(self):
+        builtin = load_layout("proartp16", self.config, ROOT)
+        loaded = save_calibration(self.config, "proartp16", self.GEOMETRY, install_dir=ROOT)
+        self.assertEqual(loaded.source.path, self.config / "layouts" / "proartp16.json")
+        self.assertEqual(loaded.source.provenance, "user")
+        self.assertEqual({field: loaded.layout.geometry[field] for field in CALIBRATED_FIELDS}, self.GEOMETRY)
+        self.assertEqual(loaded.layout.geometry["top_right_icon_width"],
+                         builtin.layout.geometry["top_right_icon_width"])
+        self.assertEqual(loaded.layout.profiles, builtin.layout.profiles)
+        self.assertEqual(read_config(self.config).get("main", "layout"), "proartp16")
+        again = save_calibration(self.config, "proartp16", {**self.GEOMETRY, "circle_diameter": 910},
+                                 install_dir=ROOT)
+        self.assertEqual(again.source.path, loaded.source.path)
+        self.assertEqual(again.layout.geometry["circle_diameter"], 910)
+
+    def test_another_existing_layout_is_never_overwritten(self):
+        mine = self.config / "layouts" / "mine.json"
+        save_layout(mine, normalize_document(simple_document()))
+        before = mine.read_bytes()
+        with self.assertRaises(FileExistsError):
+            save_calibration(self.config, "proartp16", self.GEOMETRY, "mine", ROOT)
+        self.assertEqual(mine.read_bytes(), before)
+        self.assertEqual(read_config(self.config).get("main", "layout", fallback=""), "")
 
 
 if __name__ == "__main__":

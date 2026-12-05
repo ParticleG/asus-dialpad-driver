@@ -45,6 +45,8 @@ WAIT_MAX = 60
 # could freeze the driver on every window change.
 CONTEXT_TITLE_MAX = 200
 CONTEXT_WINDOW_TITLE_MAX = 500
+# Requests the driver's status endpoint forwards to the running driver.
+CONTROL_OPERATIONS = ("toggle", "enable", "disable", "reload", "calibrate-start", "calibrate-cancel")
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
 _MODULE_DIR = Path(__file__).resolve().parent
 
@@ -836,6 +838,13 @@ def main(argv: list[str] | None = None) -> int:
     activate = subparsers.add_parser("activate", help="request activation; this is not driver acknowledgment")
     activate.add_argument("identifier")
     subparsers.add_parser("status", help="query the running instance; unavailable is an error")
+    control = subparsers.add_parser("control", help="ask the running driver to switch, reload or calibrate; "
+                                                    "this is not acknowledgment, check status")
+    control.add_argument("operation_name", metavar="operation", choices=CONTROL_OPERATIONS)
+    calibration = subparsers.add_parser(
+        "save-calibration", help="write the driver's finished calibration into a user layout and activate it")
+    calibration.add_argument("identifier", nargs="?",
+                             help="user layout to write; default: the applied layout's identifier")
     config_set = subparsers.add_parser("config-set", help="transactionally update one [main] setting")
     config_set.add_argument("key")
     config_set.add_argument("value")
@@ -843,7 +852,7 @@ def main(argv: list[str] | None = None) -> int:
     config_get.add_argument("key")
     defaults = subparsers.add_parser("config-defaults", help="transactionally merge missing INI defaults")
     defaults.add_argument("path")
-    for command in (validate, convert, export, activate):
+    for command in (validate, convert, export, activate, calibration):
         command.add_argument("--trusted-python", action="store_true", default=argparse.SUPPRESS,
                              help="explicitly permit trusted dynamic Python execution")
     args = parser.parse_args(argv)
@@ -883,6 +892,18 @@ def main(argv: list[str] | None = None) -> int:
                                   "revision": loaded.revision, "path": str(loaded.source.path)}, indent=2))
             elif args.operation == "status":
                 print(json.dumps(linux.get_status(args.config_dir), indent=2))
+            elif args.operation == "control":
+                print(json.dumps(linux.send_control(args.config_dir, args.operation_name), indent=2))
+            elif args.operation == "save-calibration":
+                status = linux.get_status(args.config_dir)
+                result = (status.get("calibration") or {}).get("result")
+                if not result or not status.get("applied"):
+                    raise RuntimeError("No finished calibration; run 'control calibrate-start' first")
+                loaded = linux.save_calibration(args.config_dir, status["applied"]["identifier"], result,
+                                                args.identifier, args.install_dir,
+                                                trusted_python=args.trusted_python)
+                print(json.dumps({"state": "requested", "identifier": loaded.source.identifier,
+                                  "revision": loaded.revision, "geometry": result}, indent=2))
             elif args.operation == "config-set":
                 linux.update_config(args.config_dir, {args.key: args.value})
             elif args.operation == "config-get":

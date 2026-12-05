@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import configparser
 import contextlib
+import copy
 from dataclasses import dataclass
 import fcntl
 import hashlib
@@ -32,9 +33,9 @@ import types
 from typing import Callable
 
 from dialpad_layout import (
-    Issue, Layout, LayoutSource, ValidationError, dumps_layout,
+    CONTROL_OPERATIONS, Issue, Layout, LayoutSource, ValidationError, dumps_layout,
     normalize_document, parse_json, parse_python, resolve_layout,
-    revision_bytes, user_layout_path, validate_identifier,
+    revision_bytes, save_layout, user_layout_path, validate_identifier,
 )
 
 LOG = logging.getLogger("asus-dialpad-driver")
@@ -497,6 +498,33 @@ def activate_layout(config_dir, identifier, install_dir=None, *, trusted_python=
     return loaded
 
 
+# The geometry fields guided calibration measures.
+CALIBRATED_FIELDS = ("circle_center_x", "circle_center_y", "circle_diameter", "center_button_diameter")
+
+
+def save_calibration(config_dir, base_identifier, geometry, destination=None, install_dir=None,
+                     *, trusted_python=False) -> LoadedLayout:
+    """Write measured geometry into a user JSON layout and request its activation.
+
+    ``base_identifier`` (normally the applied layout) supplies everything else.
+    The JSON file ``destination`` (default: the same identifier) is updated in
+    place only when it is the base itself, guarded by its revision; otherwise it
+    must not exist yet, and as a user file it takes precedence over a built-in
+    or Python layout of the same identifier.
+    """
+    loaded = load_layout(base_identifier, config_dir, install_dir, trusted_python=trusted_python)
+    destination = validate_identifier(destination or base_identifier)
+    document = copy.deepcopy(loaded.layout.document)
+    document["geometry"].update({field: geometry[field] for field in CALIBRATED_FIELDS})
+    layout = normalize_document(document)
+    path = user_layout_path(config_dir, destination)
+    in_place = path.exists() and path.resolve() == loaded.source.path.resolve()
+    if path.exists() and not in_place:
+        raise FileExistsError(f"Layout {destination!r} already exists; choose another identifier")
+    save_layout(path, layout, expected_revision=loaded.revision if in_place else None, overwrite=in_place)
+    return activate_layout(config_dir, destination, install_dir)
+
+
 def remove_user_layout(config_dir, source: LayoutSource, expected_revision, install_dir=None,
                        *, instance_id, replacement=None) -> None:
     """Remove a reviewed, inactive file without racing another manager.
@@ -636,16 +664,20 @@ def _receive_line(connection: socket.socket, limit=1048576) -> bytes:
 
 
 class StatusServer:
-    """One read-only status endpoint per configuration directory and user.
+    """One status and control endpoint per configuration directory and user.
 
     A stable flock prevents takeover. Only the owning server removes its socket;
     readers and the manager never unlink endpoints. Polling supports multiple
-    clients without sharing the floating overlay's datagram socket.
+    clients without sharing the floating overlay's datagram socket. Control
+    operations (``CONTROL_OPERATIONS``) are queued for the driver, which the
+    reply does not wait for; ``status`` shows their effect.
     """
 
-    def __init__(self, config_dir, get_status: Callable[[], dict]):
+    def __init__(self, config_dir, get_status: Callable[[], dict],
+                 control: Callable[[str], dict] | None = None):
         self.config_dir = Path(config_dir)
         self.get_status = get_status
+        self.control = control
         self.path = None
         self._socket = None
         self._lock_fd = None
@@ -713,10 +745,13 @@ class StatusServer:
                     if not _peer_is_current_user(connection):
                         continue
                     request = json.loads(_receive_line(connection, 4096))
-                    if request != {"op": "status"}:
-                        response = {"error": "Only the read-only status operation is supported"}
-                    else:
+                    operation = request.get("op") if isinstance(request, dict) and set(request) == {"op"} else None
+                    if operation == "status":
                         response = self.get_status()
+                    elif operation in CONTROL_OPERATIONS and self.control is not None:
+                        response = self.control(operation)
+                    else:
+                        response = {"error": "Unsupported operation"}
                     data = json.dumps(response, ensure_ascii=False, allow_nan=False).encode("utf-8") + b"\n"
                     connection.sendall(data)
                 except (OSError, ValueError):
@@ -740,7 +775,7 @@ class StatusServer:
         self._socket = self._thread = self._lock_fd = self._identity = None
 
 
-def get_status(config_dir, *, timeout=0.5) -> dict:
+def _request(config_dir, operation, timeout) -> dict:
     path = _endpoint(config_dir)
     info = path.lstat()
     if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
@@ -750,8 +785,24 @@ def get_status(config_dir, *, timeout=0.5) -> dict:
         connection.connect(str(path))
         if not _peer_is_current_user(connection):
             raise PermissionError("Status endpoint peer is not the current user")
-        connection.sendall(b'{"op":"status"}\n')
+        connection.sendall(json.dumps({"op": operation}).encode() + b"\n")
         result = json.loads(_receive_line(connection))
-    if not isinstance(result, dict) or not isinstance(result.get("instance_id"), str):
+    if not isinstance(result, dict):
+        raise ValueError("Invalid driver response")
+    if "error" in result and operation != "status":
+        raise RuntimeError(str(result["error"]))
+    return result
+
+
+def get_status(config_dir, *, timeout=0.5) -> dict:
+    result = _request(config_dir, "status", timeout)
+    if not isinstance(result.get("instance_id"), str):
         raise ValueError("Invalid driver status response")
     return result
+
+
+def send_control(config_dir, operation, *, timeout=0.5) -> dict:
+    """Queue a control operation for the running driver; see ``CONTROL_OPERATIONS``."""
+    if operation not in CONTROL_OPERATIONS:
+        raise ValueError(f"Unknown control operation {operation!r}")
+    return _request(config_dir, operation, timeout)

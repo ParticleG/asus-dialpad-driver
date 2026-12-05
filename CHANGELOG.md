@@ -41,6 +41,8 @@
 - Keep touches on the DialPad from moving the pointer on every desktop, including niri: while the DialPad is on, the driver grabs the touchpad and forwards only the touches that did not begin on the dial to a virtual copy of it. Send-events switching remains the fallback.
 - Layout schema version 2: groups of functions chosen from a list, macros (`steps` with keys, commands and waits), lists of alternative modifiers such as either Ctrl key, and window-title `contexts` that replace an application's profile. Version 1 layouts are unchanged.
 - Run commands and macros in order on an action thread, so a slow or long-running command no longer freezes the dial; values shown after an action wait for its commands.
+- Control the running driver through its status socket: `asus-dialpad-layout control toggle|enable|disable|reload|calibrate-start|calibrate-cancel`. Status now also reports `enabled`, `pointer_passthrough`, the applied dial geometry and the last calibration.
+- Guided calibration, ported from Turnpad: trace the printed ring and the centre button, the driver fits circles to the strokes, and `asus-dialpad-layout save-calibration` writes the measured geometry into a user layout and activates it.
 - Keep upstream's dropped-event recovery semantics in the runtime owner: a contact that was down while frames were lost is ignored until it lifts, so an interrupted gesture cannot run its release action.
 - Remove the hidraw udev rule under the name the installer creates, and treat it as an owned artifact during partial-install removal.
 

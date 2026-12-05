@@ -16,7 +16,7 @@ Linux userspace driver for ASUS DialPad touchpads: interprets dial gestures, sel
 - `RuntimeOwner` requires explicit `dispose_device` ownership: retire replaced/stale candidates only after pinned output sequences finish, and release the current device on shutdown. Keep the python-libevdev native-context workaround isolated in `close_virtual_device`; cyclic GC is not timely device teardown.
 - `dialpad_dev` is INI configuration. All writers patch the latest file under `.dialpad_dev.lock`; never replace it from a stale in-memory parser. A nonempty `layout` overrides the non-persisted argv default. Configuration and layout changes are watched for safe reload.
 - Driver feedback is JSON over a Unix datagram socket at `/tmp/dialpad.sock`. The overlay binds it and polls with a Qt `QTimer`. Do not launch competing overlay/socket listeners unintentionally.
-- Per-instance read-only status uses a separate current-user Unix stream socket under `$XDG_RUNTIME_DIR/asus-dialpad-driver/`. Activation requests are not acknowledgments. Recovery lives in `<config_dir>/.layout-state/last-successful.json`; do not confuse saved, requested, applied, and durable revisions.
+- Per-instance status uses a separate current-user Unix stream socket under `$XDG_RUNTIME_DIR/asus-dialpad-driver/`; it also accepts `CONTROL_OPERATIONS` (toggle/enable/disable/reload/calibrate-start/calibrate-cancel), which only queue work for the input thread. Activation and control requests are not acknowledgments. Recovery lives in `<config_dir>/.layout-state/last-successful.json`; do not confuse saved, requested, applied, and durable revisions.
 
 ## Key Directories
 

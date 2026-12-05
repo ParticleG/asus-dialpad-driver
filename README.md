@@ -563,9 +563,22 @@ The input owner commits a prepared snapshot only at a complete input-frame bound
 
 Retired output devices and stale, unpublished candidates are explicitly destroyed; shutdown also releases the active device. The driver does not rely on Python cyclic garbage collection to remove old uinput devices from the compositor.
 
-The read-only status socket is per configuration directory under `$XDG_RUNTIME_DIR/asus-dialpad-driver/`, with current-user-only permissions and peer checks. It is independent of the floating overlay's `/tmp/dialpad.sock`, supports multiple clients, and needs no systemd service. Missing/unreachable status means unavailable, never successful activation. Duplicate live owners of one instance are rejected; the manager never removes another process's endpoint.
+The status socket is per configuration directory under `$XDG_RUNTIME_DIR/asus-dialpad-driver/`, with current-user-only permissions and peer checks. It is independent of the floating overlay's `/tmp/dialpad.sock`, supports multiple clients, and needs no systemd service. Missing/unreachable status means unavailable, never successful activation. Duplicate live owners of one instance are rejected; the manager never removes another process's endpoint.
 
-Status distinguishes `pending`, `applied`, `rejected`, and `recovered`, with instance identity, request generation, requested/applied source revisions, device geometry when known, and recovery durability. Dynamic metadata results are fenced against newer snapshots and selections. Structural publication does not run value-query commands under device/publication locks.
+Status distinguishes `pending`, `applied`, `rejected`, and `recovered`, with instance identity, request generation, requested/applied source revisions, the applied dial geometry (`applied_geometry`), device geometry when known, and recovery durability. It also reports whether the DialPad is `enabled`, whether the driver currently owns the touchpad (`pointer_passthrough`), and the last guided `calibration`. Dynamic metadata results are fenced against newer snapshots and selections. Structural publication does not run value-query commands under device/publication locks.
+
+The same socket accepts control requests, which it queues for the driver; a reply only accepts the request, and `status` shows the effect:
+
+```bash
+asus-dialpad-layout control toggle          # also: enable, disable
+asus-dialpad-layout control reload          # re-read the configuration and selected layout now
+asus-dialpad-layout control calibrate-start # then trace the ring, lift, and trace the centre button
+asus-dialpad-layout status                  # "calibration": step, error, and the measured "result"
+asus-dialpad-layout save-calibration        # write the result into a user layout and activate it
+asus-dialpad-layout control calibrate-cancel
+```
+
+`control toggle` suits a desktop keyboard shortcut. During calibration every touch is a stroke to measure: nothing moves the pointer and no gesture runs. Trace the printed ring in one stroke (at least three quarters of it), lift, then trace the centre button. A stroke that is too short, covers too little of the circle, is not round, or (for the centre) is not inside the ring is reported as an error code and can be repeated; calibration ends after two minutes without a result. `save-calibration [identifier]` writes the four measured fields (`circle_center_x`, `circle_center_y`, `circle_diameter`, `center_button_diameter`) into a user JSON layout, by default with the applied layout's identifier: a user JSON layout is updated in place (guarded by its revision), a built-in or Python layout gets a user copy that takes precedence over it, and another existing file is never overwritten. The driver then reloads it like any activation.
 
 After a successful commit, normalized executable-code-free layout data and provenance are saved in `<config_dir>/.layout-state/last-successful.json`. The recovery write fsyncs the file before atomic replacement and the directory afterward. If persistence fails, the live revision remains applied but `recovery_current` is false and `recovery_error` explains why; this is not reported as runtime rollback.
 

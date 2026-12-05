@@ -740,6 +740,14 @@ class RuntimeOwner:
                 result["recovery_error"] = self._recovery_error
             if self.bounds is not None:
                 result["device_geometry"] = dict(self.bounds)
+            if self.current is not None:
+                # What the gestures use, in the layout's terms.
+                geometry = self.current.prepared.geometry
+                result["applied_geometry"] = {
+                    "circle_center_x": geometry.center_x, "circle_center_y": geometry.center_y,
+                    "circle_diameter": geometry.radius * 2,
+                    "center_button_diameter": geometry.center_radius * 2,
+                }
             return result
 
     def close(self):
