@@ -25,7 +25,12 @@ from pyinotify import (
     IN_MOVED_FROM, IN_CREATE, IN_DELETE, IN_DELETE_SELF, IN_MOVE_SELF, IN_IGNORED,
     IN_Q_OVERFLOW,
 )
-from periphery import I2C
+# The last I2C fallback after hidraw and i2ctransfer; Arch and Fedora do not
+# package python-periphery, so the driver works without it.
+try:
+    from periphery import I2C
+except ImportError:
+    I2C = None
 from typing import Optional
 import re
 import math
@@ -306,6 +311,8 @@ if hidraw_path:
 path = f"/dev/i2c-{device_id}"
 try:
     # Prefer python-periphery if it works
+    if I2C is None:
+        raise ImportError("python-periphery is not installed")
     i2c = I2C(path)
     i2c.close()
     log.debug("Successfully opened I2C bus via python-periphery at %s", path)
@@ -580,6 +587,9 @@ def send_value_to_touchpad_via_i2c(value):
         log.error("Error during i2ctransfer: %s; falling back to python-periphery", e)
 
     # 2) Fallback: python-periphery
+    if I2C is None:
+        log.error("python-periphery is not installed; the I2C transfer to %s failed", path)
+        return False
     try:
         with I2C(path) as i2c:
             msg = I2C.Message(data)

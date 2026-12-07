@@ -139,6 +139,12 @@ in {
       partOf = [ "graphical-session.target" ];
       serviceConfig = {
         Type = "simple";
+        # Commands of dial actions run as the user and can never gain privileges.
+        NoNewPrivileges = true;
+        LockPersonality = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        SystemCallArchitectures = "native";
         ConfigurationDirectory = "asus-dialpad-driver";
         # Merge missing defaults under the same lock/transaction as runtime and GUI edits.
         ExecStartPre = "${package}/bin/asus-dialpad-layout --config-dir \"%E/asus-dialpad-driver\" config-defaults ${defaultConfigFile}";
