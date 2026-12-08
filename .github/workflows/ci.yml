@@ -131,5 +131,7 @@ jobs:
           nix build -L --impure --expr \
             '((builtins.getFlake (toString ./.)).packages.x86_64-linux.asus-dialpad-driver.override { layoutManagerSupport = true; })'
 
-      - name: Evaluate the flake
-        run: nix flake check --no-build
+      # Evaluating the VM test's derivation evaluates the NixOS module with the
+      # package; `nix flake check --no-build` cannot realise the test's sources.
+      - name: Evaluate the NixOS module check
+        run: nix eval --raw .#checks.x86_64-linux.module-setup.drvPath

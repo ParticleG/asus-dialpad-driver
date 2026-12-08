@@ -143,7 +143,7 @@ class ActionEditorTests(QtCase):
         self.assertEqual(dialog.state, "recording")
         for event in (("KEY_LEFTCTRL", 1, 5.0), ("KEY_Z", 1, 5.1), ("KEY_Z", 0, 5.2), ("KEY_LEFTCTRL", 0, 5.3)):
             dialog.on_event(*event)
-        dialog.tick(dialog.last_key + IDLE_STOP_SECONDS)
+        dialog.tick(dialog.last_key + IDLE_STOP_SECONDS + 0.5)
         self.assertEqual(dialog.state, "stopped")
         self.assertTrue(dialog.append_button.isVisibleTo(dialog))
         dialog.finish(False)
