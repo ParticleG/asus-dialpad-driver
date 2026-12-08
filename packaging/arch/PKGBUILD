@@ -25,6 +25,7 @@ depends=(
 optdepends=(
     'python-cairo: floating overlay and layout manager'
     'pyside6: layout manager and the Qt floating overlay'
+    'qt6-svg: SVG icons in the layout manager and the Qt floating overlay'
     'gtk4-layer-shell: floating overlay without keyboard focus on KDE Plasma 6, Hyprland, sway and niri'
     'librsvg: SVG icons in the layer-shell overlay'
     'python-systemd: logging to the journal'

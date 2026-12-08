@@ -57,6 +57,11 @@ python3Packages.buildPythonPackage {
     i2c-tools
     libxml2
     libxkbcommon
+  ] ++ lib.optionals layoutManagerSupport [
+    # wrapQtAppsHook needs qtbase; SVG icons and Wayland need their plugins.
+    qt6.qtbase
+    qt6.qtsvg
+    qt6.qtwayland
   ];
 
   installPhase = ''

@@ -27,6 +27,8 @@ Requires:       i2c-tools
 Requires:       systemd
 Recommends:     python3-cairo
 Recommends:     python3-pyside6
+# SVG icons in the layout manager and the Qt floating overlay.
+Recommends:     qt6-qtsvg
 # The floating overlay without keyboard focus on KDE Plasma 6, Hyprland, sway and niri.
 Recommends:     gtk4-layer-shell
 Recommends:     python3-systemd

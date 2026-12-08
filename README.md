@@ -195,6 +195,24 @@ $ USER_INTERFACE=0 \
  bash install_service.sh
 ```
 
+#### Distribution packages (Arch, Debian/Ubuntu, Fedora)
+
+`packaging/` builds a package from the checked-out commit of a clone. Programs are installed in `/usr/share/asus-dialpad-driver`; each user's configuration, layouts and skins live in `~/.config/asus-dialpad-driver`, as with Nix. The user services keep the installer's names.
+
+```bash
+# Arch Linux (makepkg -s installs the dependencies)
+$ cd packaging/arch && makepkg -si
+# Debian 13, Ubuntu 25.04 or newer (needs build-essential debhelper dh-python git)
+$ bash packaging/deb/build.sh && sudo apt install ~/.cache/asus-dialpad-driver/deb/asus-dialpad-driver_*_all.deb
+# Fedora (needs rpm-build python3-devel systemd-rpm-macros desktop-file-utils git)
+$ bash packaging/rpm/build.sh && sudo dnf install ~/.cache/asus-dialpad-driver/rpm/asus-dialpad-driver-*.noarch.rpm
+
+# then once as your user (not root): device groups, the driver and the floating overlay
+$ asus-dialpad-setup              # or: asus-dialpad-setup --no-overlay
+```
+
+The packaged driver starts with the layout chosen in the configuration, otherwise with the layout suggested for this laptop; the layout manager's setup wizard and calibration change it. Do not mix a package with `install.sh`: its user units in `~/.config/systemd/user` shadow the package's, so `asus-dialpad-setup` asks to run `uninstall.sh` first (configuration and layouts are kept). User services run with `NoNewPrivileges`, so commands of dial actions cannot use `sudo` or `pkexec`.
+
 #### NixOS
 
 Nix code is provided for this driver.

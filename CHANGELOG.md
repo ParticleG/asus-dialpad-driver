@@ -11,6 +11,9 @@
 - Optional standalone manager/desktop installation and Nix `layoutManagerSupport` / `layoutManager.enable` integration, without adding Qt to headless installations.
 - Searchable offline manager help with contextual question buttons and F1 navigation, including field semantics, runtime revision states, and command/Python trust boundaries.
 - English, Simplified Chinese, and Traditional Chinese manager/editor/help interfaces; system-language selection and a separate per-user preference applied on the next launch without disturbing drafts.
+- Manager additions ported from Turnpad: a library of ready functions and per-application packs, rules from installed applications, key capture and macro recording from the keyboards (read only, nothing is grabbed), an icon picker, group items and window-title contexts, AI-assisted editing that lists every shell command before import, a first-run setup wizard with this laptop's suggested layout, a skin editor with custom outlines and background pictures, guided calibration, and buttons to switch or reload the running driver.
+- Arch, Debian/Ubuntu and Fedora packages built from `packaging/` with one shared file list, per-user `asus-dialpad-setup`, udev rules, groups and kernel modules; the packaged services use the installer's names and `~/.config/asus-dialpad-driver`.
+- GitHub Actions CI: unit tests on Arch and Python 3.10, syntax checks, building, installing and removing every package, and the Nix package and flake evaluation.
 
 ### Changed
 
@@ -20,6 +23,8 @@
 - Uninstallation preserves configuration/layout/recovery data by default; deleting that data requires explicit `PURGE` confirmation. Changed launchers and unrelated files are retained.
 - Share one optional Qt renderer between the live floating overlay and the manager's non-executing tool-ring preview; expose preview navigation beside the named-function metadata editor.
 - Address manager/editor/help messages with stable dot-separated semantic keys backed by nested `en_US.json`, `zh_CN.json`, and `zh_TW.json` resources, replacing English-source lookups and the old flat catalogs.
+- User services, installed, packaged or from Nix, run with `NoNewPrivileges` and related hardening: commands of dial actions can never gain privileges through sudo, pkexec or other setuid helpers.
+- `python-periphery` is optional: hidraw and `i2ctransfer` come first, and Arch and Fedora do not package it.
 
 ### Fixed
 

@@ -22,6 +22,7 @@ Linux userspace driver for ASUS DialPad touchpads: interprets dial gestures, sel
 
 - `layouts/`: bundled hardware-coordinate geometry and application shortcut examples; not keyboard-language layouts. User JSON/Python copies live in `<config_dir>/layouts/`; `bundled-layouts.json` identifies protected built-ins independently of permissions.
 - `nix/`: package derivation, NixOS module, overlays, development shell, and `check/` VM test.
+- `packaging/`: Arch/Debian/Fedora packages sharing `install-files.sh` (programs in `/usr/share/asus-dialpad-driver`, per-user `%E/asus-dialpad-driver` configuration, installer service names), `asus-dialpad-setup`, and container package tests run by `.github/workflows/ci.yml`.
 - `docs/`: design handoffs; distinguish plans from implemented behavior.
 - Repository root: runtime scripts, sourced installer stages, requirement groups, and systemd templates. Run installer scripts from this directory because they use relative `source` paths.
 
@@ -60,7 +61,7 @@ Explicit provisioning uses `bash install.sh` as a **normal user**, not `sudo bas
 ## Important Files
 
 - `README.md`: installation, manual startup, configuration, and debugging; check actual code when documented defaults disagree. `CHANGELOG.md` release headings are also parsed by reporting scripts.
-- `requirements*.txt`: dependency groups. `install.sh` and `nix/default.nix` explicitly copy runtime files: **adding an importable file to the checkout does not install it**. Update both install paths, and the Nix source fileset for new data files.
+- `requirements*.txt`: dependency groups. `install.sh`, `nix/default.nix` and `packaging/install-files.sh` explicitly copy runtime files: **adding an importable file to the checkout does not install it**. Update every install path, the Nix source fileset for new data files, and the RPM `%files` list for new installed paths.
 - `asus_dialpad_driver*.service`, `install_service.sh`, `install_common.sh`: explicitly escaped user-service templates and shared path/transaction helpers. Installer units use `asus_dialpad_driver@<user>.service`; Nix uses `asus-dialpad-driver.service`.
 - `nix/module.nix`: `hardware.asus-dialpad-driver` options, session environment, startup defaults, and configuration directory. Ordinary installation defaults to `/usr/share/asus-dialpad-driver/dialpad_dev`; Nix uses `%E/asus-dialpad-driver/dialpad_dev`. Respect configured path overrides.
 - `laptop_touchpad_dialpad_layouts.csv` and `install_layout_auto_suggestion.sh`: hardware-to-layout selection. Update detection data and selectors when changing shipped layout identities.
@@ -75,7 +76,7 @@ Preserve X11/Wayland capability detection and session variables such as `XDG_SES
 
 ## Testing & QA
 
-- `tests/` uses stdlib `unittest` for model, persistence/status, runtime transitions, optional Qt editing, and uninstall preservation. No coverage target, formatter configuration, or GitHub Actions workflow is configured. Do not claim pytest/Ruff/coverage as established tooling.
+- `tests/` uses stdlib `unittest` for model, persistence/status, runtime transitions, optional Qt editing, uninstall preservation and packaging. `.github/workflows/ci.yml` runs them on Arch and Python 3.10, plus syntax checks, package build/install/remove in Arch, Debian, Ubuntu and Fedora containers, and the Nix build. No coverage target or formatter configuration exists. Do not claim pytest/Ruff/coverage as established tooling.
 - `nix/check/module-setup.nix` is the existing automated check: it boots Sway, waits for the user driver service, and checks uinput presence. It does **not** verify physical DialPad I2C behavior, gesture mappings, X11 operation, or the GUI.
 - Syntax checks are useful but are not runtime proof. Exercise changed driver behavior on supported hardware under the relevant display server; visually verify overlay/GUI changes on the actual application.
 - Use temporary configuration directories and isolated pure-function tests where possible. Never execute layout commands or inject real input merely to inspect fixtures. Keep regression tests for observable state transitions and error cases, not source-text assertions.

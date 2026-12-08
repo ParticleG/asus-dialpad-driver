@@ -26,6 +26,7 @@ Recommends:
  gir1.2-gtk4layershell-1.0,
  gir1.2-rsvg-2.0,
  python3-pyside6.qtwidgets,
+ qt6-svg-plugins,
  python3-systemd,
  python3-pywayland,
  python3-xlib,

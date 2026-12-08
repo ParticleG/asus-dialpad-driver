@@ -19,12 +19,16 @@ jobs:
       - name: Install packages
         run: |
           pacman -Syu --noconfirm --needed git python python-libevdev python-pyinotify \
-            python-xkbcommon python-gobject python-cairo pyside6 bash
+            python-xkbcommon python-gobject python-cairo pyside6 qt6-svg bash
 
       - uses: actions/checkout@v4
 
+      # The installer helpers refuse root, as on a real system.
       - name: Unit tests
-        run: QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests -v
+        run: |
+          useradd -m tester
+          chown -R tester "$GITHUB_WORKSPACE"
+          runuser -u tester -- env QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests -v
 
       - name: Syntax checks
         run: |
