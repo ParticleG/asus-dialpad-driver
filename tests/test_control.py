@@ -121,5 +121,39 @@ class DriverCalibrationTests(unittest.TestCase):
         self.namespace["deactivate_dialpad"].assert_not_called()  # It is already off.
 
 
+ACTIVATION = compile(ast.Module(body=[
+    node for node in ast.parse(SOURCE.read_text(encoding="utf-8"), filename=str(SOURCE)).body
+    if isinstance(node, ast.FunctionDef) and node.name in {
+        "handle_control", "activate_dialpad", "deactivate_dialpad", "deactivate_after_inactivity",
+    }], type_ignores=[]), str(SOURCE), "exec")
+
+
+class InactivityTests(unittest.TestCase):
+    """Turning the DialPad on without a touch, as the manager and CLI do."""
+
+    def setUp(self):
+        self.now = 10_000.0
+        self.namespace = {
+            "time": lambda: self.now, "dialpad": False, "disable_due_inactivity_time": 120,
+            # The last touch was long ago: the user worked with the keyboard and mouse.
+            "last_event_time": self.now - 600,
+            "runtime": SimpleNamespace(contacts=SimpleNamespace(idle=True), current=None),
+            "send_value_to_touchpad": mock.Mock(), "config_set": mock.Mock(), "CONFIG_ENABLED": "enabled",
+            "socket_enabled": False, "multi_app_mode": False, "send_to_socket": mock.Mock(),
+            "toggle_top_right_icon": mock.Mock(), "start_calibration": mock.Mock(),
+            "end_calibration": mock.Mock(),
+        }
+        exec(ACTIVATION, self.namespace)
+
+    def test_control_enable_starts_the_inactivity_period_instead_of_ending_at_once(self):
+        self.namespace["handle_control"]("enable", self.now)
+        self.namespace["deactivate_after_inactivity"](self.now + 0.1)
+        self.assertTrue(self.namespace["dialpad"], "enabled without a touch must stay on")
+        self.namespace["deactivate_after_inactivity"](self.now + 119)
+        self.assertTrue(self.namespace["dialpad"])
+        self.namespace["deactivate_after_inactivity"](self.now + 121)
+        self.assertFalse(self.namespace["dialpad"], "and still switches off after the inactivity time")
+
+
 if __name__ == "__main__":
     unittest.main()

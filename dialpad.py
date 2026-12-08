@@ -705,7 +705,11 @@ def send_key_event(key_code, event_values=None, scale=1):
         log.exception("Error sending key event")
 
 def activate_dialpad(persist=True):
-    global dialpad, multi_app_mode_titles, multi_app_mode_icons
+    global dialpad, multi_app_mode_titles, multi_app_mode_icons, last_event_time
+
+    # The inactivity period starts now, also when no touch turned it on (control
+    # requests, the manager): otherwise an old last touch switches it off at once.
+    last_event_time = time()
 
     # unlock
     send_value_to_touchpad("0x60")
@@ -1076,8 +1080,10 @@ def calibration_frame(now):
         if calibration.add_point(x, y):
             publish_calibration()
     elif not contacts.touching and calibration.points:
+        step = calibration.step
         calibration.finish_stroke()
         publish_calibration()
+        log.info("Calibration %s stroke %s: %s", step, calibration.error or "accepted", calibration.measured)
         if calibration.done:
             log.info("Calibration finished: %s", calibration.result())
 
@@ -1272,6 +1278,13 @@ def synchronize_touchpad():
         passthrough.flush(owns_contact)
 
 
+def deactivate_after_inactivity(now):
+    """Switch the DialPad off after disable_due_inactivity_time seconds without a touch."""
+    if (runtime.contacts.idle and disable_due_inactivity_time and dialpad and
+            last_event_time and now > last_event_time + disable_due_inactivity_time):
+        deactivate_dialpad()
+
+
 def listen_touchpad_events():
     global last_event_time, pressed_keys, multi_app_mode_icons
     synchronize_touchpad()
@@ -1302,9 +1315,7 @@ def listen_touchpad_events():
                 synchronize_touchpad()
             # Held icon/center timers still work when the finger stops moving.
             touch_frame(time())
-            if (runtime.contacts.idle and disable_due_inactivity_time and dialpad and
-                    last_event_time and time() > last_event_time + disable_due_inactivity_time):
-                deactivate_dialpad()
+            deactivate_after_inactivity(time())
             update_touchpad_owner()
             runtime.commit()
             payload = runtime.metadata_result()

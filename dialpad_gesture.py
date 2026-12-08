@@ -196,6 +196,8 @@ class CalibrationSession:
         self.error = ""
         self.done = False
         self.cancelled = False
+        # What the last finished stroke measured, for the driver log.
+        self.measured = {}
 
     @property
     def step(self) -> str:
@@ -224,14 +226,20 @@ class CalibrationSession:
             return
         points, self.points = self.points, []
         fit = fit_circle(points)
+        self.measured = {"points": len(points)}
         if len(points) < self.MIN_POINTS or fit is None:
             self.error = "too_short"
             return
         cx, cy, radius, rms = fit
-        if angular_coverage(points, cx, cy) < self.MIN_COVERAGE:
+        coverage = angular_coverage(points, cx, cy)
+        self.measured.update(coverage=round(coverage), radius=round(radius), rms=round(rms, 1))
+        if coverage < self.MIN_COVERAGE:
             self.error = "partial"
             return
-        if rms > radius * self.MAX_RELATIVE_RMS:
+        # A finger wobbles by the same amount around a small circle as around a
+        # large one, so the centre button is held to the dial's scale.
+        ring = self.circles.get("ring")
+        if rms > (ring[2] if ring else radius) * self.MAX_RELATIVE_RMS:
             self.error = "not_round"
             return
         if self.step == "center":

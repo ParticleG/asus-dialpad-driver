@@ -143,6 +143,23 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(session.error, "not_round")
         self.assertTrue(session.expired(CalibrationSession.TIMEOUT_SECONDS + 1))
 
+    def test_centre_button_trace_with_finger_wobble_is_accepted(self):
+        # About 0.8 mm of radial wobble on a 364-unit button, as a real finger
+        # traces it: 14 % of the button's radius but 5 % of the dial's.
+        session = CalibrationSession(now=0)
+        for x, y in circle(CX, CY, RADIUS):
+            session.add_point(x, y)
+        session.finish_stroke()
+        for index, (x, y) in enumerate(circle(CX, CY, 182)):
+            wobble = 25 if index % 2 else -25
+            angle = math.atan2(y - CY, x - CX)
+            session.add_point(x + wobble * math.cos(angle), y + wobble * math.sin(angle))
+        session.finish_stroke()
+        self.assertEqual(session.error, "")
+        self.assertTrue(session.done)
+        self.assertAlmostEqual(session.result()["center_button_diameter"], 364, delta=6)
+        self.assertEqual(session.measured["points"], 72)
+
 
 class ContactOriginTests(unittest.TestCase):
     def feed(self, contacts, *events):
