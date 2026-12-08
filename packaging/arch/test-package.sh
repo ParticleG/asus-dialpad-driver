@@ -33,7 +33,7 @@ PACKAGE=$(ls "$BUILD"/asus-dialpad-driver-git-*.pkg.tar.zst)
 echo "== install"
 pacman -U --noconfirm "$PACKAGE"
 # The optional parts the layout manager and overlays use.
-pacman -S --noconfirm --needed python-cairo pyside6 >/dev/null
+pacman -S --noconfirm --needed python-cairo pyside6 qt6-svg gtk4-layer-shell librsvg >/dev/null
 
 echo "== files"
 bash "$SRC/packaging/check-files.sh"
@@ -43,7 +43,7 @@ if find "$APP" -newer "$PACKAGE" -name '*.pyc' | grep -q .; then
 fi
 
 echo "== the libraries the driver, overlay and manager import"
-(cd /tmp && python3 -I "$SRC/packaging/check-imports.py" "$APP" --manager)
+(cd /tmp && python3 -I "$SRC/packaging/check-imports.py" "$APP" --manager --overlay)
 
 echo "== asus-dialpad-setup"
 bash "$SRC/packaging/check-setup.sh" "$TESTER"

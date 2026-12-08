@@ -1,7 +1,7 @@
 """Imports what the installed driver, overlay and manager need, with the
 system's Python, as the package tests (packaging/*/test-package.sh) run it:
 
-    python3 -I packaging/check-imports.py /usr/share/asus-dialpad-driver [--manager]
+    python3 -I packaging/check-imports.py /usr/share/asus-dialpad-driver [--manager] [--overlay]
 
 The driver's own top-level imports are read from dialpad.py (importing it
 would open devices), so a new library there is checked without changing this
@@ -43,3 +43,14 @@ if "--manager" in sys.argv:
     import dialpad_layout_manager  # noqa: F401
     import dialpad_ui  # noqa: F401
     print("manager and overlay imports ok")
+
+if "--overlay" in sys.argv:
+    # Without one of these the layer-shell overlay is unsupported and the Qt
+    # overlay, which can take the keyboard focus, is used instead.
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gtk4LayerShell", "1.0")
+    gi.require_version("Rsvg", "2.0")
+    gi.require_foreign("cairo")
+    from gi.repository import Gtk, Gtk4LayerShell, Rsvg  # noqa: F401
+    print("layer-shell overlay imports ok")

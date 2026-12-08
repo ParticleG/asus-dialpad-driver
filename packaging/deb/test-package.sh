@@ -41,10 +41,11 @@ echo "== the libraries the driver imports"
 find "$APP" -name '*.pyc' | sort > /tmp/pyc-installed
 test -s /tmp/pyc-installed || { echo "no bytecode compiled at installation"; exit 1; }
 (cd /tmp && python3 -I "$SRC/packaging/check-imports.py" "$APP")
-echo "== the overlay and manager, with the recommended Qt and cairo packages"
+echo "== the overlays and manager, with the recommended Qt, cairo and GTK packages"
 apt-get install -y -qq --no-install-recommends python3-cairo python3-gi-cairo python3-pyside6.qtwidgets \
+    qt6-svg-plugins gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0 gir1.2-rsvg-2.0 \
     > /tmp/recommends.log 2>&1 || { tail -40 /tmp/recommends.log; exit 1; }
-(cd /tmp && python3 -I "$SRC/packaging/check-imports.py" "$APP" --manager)
+(cd /tmp && python3 -I "$SRC/packaging/check-imports.py" "$APP" --manager --overlay)
 
 echo "== asus-dialpad-setup"
 bash "$SRC/packaging/check-setup.sh" tester

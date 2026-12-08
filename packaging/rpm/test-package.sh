@@ -38,9 +38,10 @@ find "$APP" -name '*.pyc' | sort > /tmp/pyc-installed
 test -s /tmp/pyc-installed || { echo "no bytecode in the package"; exit 1; }
 (cd /tmp && python3 -I "$SRC/packaging/check-imports.py" "$APP")
 find "$APP" -name '*.pyc' | sort | diff /tmp/pyc-installed - || { echo "bytecode missing from the package"; exit 1; }
-echo "== the overlay and manager, with the weak Qt and cairo dependencies"
-dnf -y install python3-cairo python3-pyside6 > /tmp/recommends.log 2>&1 || { tail -40 /tmp/recommends.log; exit 1; }
-(cd /tmp && python3 -I "$SRC/packaging/check-imports.py" "$APP" --manager)
+echo "== the overlays and manager, with only the recommended Qt, cairo and GTK packages"
+dnf -y install --setopt=install_weak_deps=False python3-cairo python3-pyside6 qt6-qtsvg gtk4-layer-shell \
+    gobject-introspection librsvg2 > /tmp/recommends.log 2>&1 || { tail -40 /tmp/recommends.log; exit 1; }
+(cd /tmp && python3 -I "$SRC/packaging/check-imports.py" "$APP" --manager --overlay)
 
 echo "== asus-dialpad-setup"
 bash "$SRC/packaging/check-setup.sh" tester
