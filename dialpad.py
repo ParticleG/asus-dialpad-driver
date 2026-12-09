@@ -737,7 +737,8 @@ def activate_dialpad(persist=True):
     if ring_enabled:
         ring.open()
 
-    if socket_enabled:
+    # A ring shows itself; the floating overlay must not appear beside it.
+    if socket_enabled and not ring.active:
         enabled = {CONFIG_ENABLED: dialpad}
         if runtime is not None and runtime.current is not None:
             # An overlay started after the driver has no skin yet.
@@ -993,7 +994,8 @@ def finish_gesture(now, cancelled=False):
             gesture.reset()
         else:
             gesture.finish()
-        if not gesture.center_activated and any(snapshot.function_names) and socket_enabled:
+        if (not gesture.center_activated and any(snapshot.function_names) and socket_enabled
+                and not ring.active):
             if gesture.group is not None:
                 send_to_socket({"titles": list(snapshot.function_titles),
                                 "icons": list(multi_app_mode_icons),

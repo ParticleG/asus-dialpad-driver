@@ -272,7 +272,9 @@ class DriverFrameTests(unittest.TestCase):
         messages = []
         link = RingLink("/run/ring.sock", connect=lambda path: SimpleNamespace(
             sendall=lambda data: messages.append(json.loads(data)), close=lambda: None))
-        self.namespace.update(ring=link, ring_enabled=True)
+        self.namespace.update(ring=link, ring_enabled=True, socket_enabled=True)
+        snapshot = self.namespace["runtime"].current
+        snapshot.function_names = snapshot.function_titles = ("Volume",)
         self.frame(0.0, *self.put(0, 1, self.ring(0)), ("BTN_TOUCH", 1))
         self.frame(1.0, *self.put(0, point=self.ring(40)))
         self.frame(1.1, *self.put(0, point=(CX, CY)))
@@ -281,6 +283,9 @@ class DriverFrameTests(unittest.TestCase):
         self.assertEqual([(message["type"], message.get("center")) for message in messages],
                          [("open", None), ("touch", False), ("touch", False), ("touch", True), ("lift", None)])
         self.assertAlmostEqual(messages[2]["angle"], 40, delta=0.5)
+        # The floating overlay is told nothing and no value command runs.
+        self.namespace["send_to_socket"].assert_not_called()
+        self.namespace["request_ring_metadata"].assert_not_called()
 
     def test_without_a_listening_ring_the_layout_acts(self):
         def refuse(path):
