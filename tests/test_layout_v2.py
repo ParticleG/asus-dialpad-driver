@@ -10,6 +10,7 @@ from unittest import mock
 
 import dialpad_layout as model
 from dialpad_gesture import scroll_acceleration_multiplier, select_dial_touch, slice_index
+from dialpad_ring import RingLink
 from dialpad_layout_linux import compile_contexts, compile_layout
 from dialpad_runtime import (
     ActionWorker, ContactState, Geometry, GestureState, action_capabilities, matching_action,
@@ -222,7 +223,7 @@ class DriverGroupTests(unittest.TestCase):
                 actions=SimpleNamespace(submit=self.jobs.append)),
             "dialpad": True, "socket_enabled": False, "pressed_keys": frozenset(),
             "activation_time": 1, "coactivator_keys": (), "default_treshold": 30,
-            "socket_send_progress_above_treshold": 120, "multi_app_mode_icons": [None, None],
+            "socket_send_progress_above_treshold": 120, "ring": RingLink(""), "ring_enabled": False, "multi_app_mode_icons": [None, None],
             "matching_action": matching_action, "select_dial_touch": select_dial_touch,
             "slice_index": slice_index, "scroll_acceleration_multiplier": scroll_acceleration_multiplier,
             "set_touchpad_prop_send_events": mock.Mock(), "request_action_metadata": mock.Mock(),

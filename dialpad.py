@@ -61,6 +61,7 @@ from dialpad_gesture import (
     MT_TOOL_PALM, CalibrationSession, scroll_acceleration_multiplier, select_dial_touch, slice_index,
 )
 from dialpad_passthrough import TouchpadPassthrough
+from dialpad_ring import RingLink
 from dialpad_skins import DEFAULT_SKIN, load_skins, resolve_skin, skin_payload
 from dialpad_runtime import (
     CONTACT_KEYS, CandidateError, Geometry, PreparedLayout, RuntimeOwner,
@@ -68,6 +69,9 @@ from dialpad_runtime import (
 )
 SOCKET_PATH = "/tmp/dialpad.sock"
 sock = None
+# An Action Ring that takes the dial as its input instead of this layout's functions.
+ring = RingLink()
+ring_enabled = False
 
 def init_socket():
     global sock
@@ -336,6 +340,8 @@ CONFIG_SECTION = "main"
 CONFIG_ENABLED = "enabled"
 CONFIG_SOCKET_ENABLED = "socket_enabled"
 CONFIG_SOCKET_ENABLED_DEFAULT = True
+CONFIG_ACTION_RING = "action_ring"
+CONFIG_ACTION_RING_DEFAULT = False
 CONFIG_ENABLED_DEFAULT = False
 CONFIG_SLICES_MINIMUM_COUNT = "slices_minimum_count"
 CONFIG_SLICES_MINIMUM_COUNT_DEFAULT = 4
@@ -369,6 +375,7 @@ config_lock = threading.Lock()
 CONFIG_DEFAULTS = {
     CONFIG_ENABLED: CONFIG_ENABLED_DEFAULT,
     CONFIG_SOCKET_ENABLED: CONFIG_SOCKET_ENABLED_DEFAULT,
+    CONFIG_ACTION_RING: CONFIG_ACTION_RING_DEFAULT,
     CONFIG_SLICES_MINIMUM_COUNT: CONFIG_SLICES_MINIMUM_COUNT_DEFAULT,
     CONFIG_DEFAULT_TRESHOLD: CONFIG_DEFAULT_TRESHOLD_DEFAULT,
     CONFIG_DISABLE_DUE_INACTIVITY_TIME: CONFIG_DISABLE_DUE_INACTIVITY_TIME_DEFAULT,
@@ -450,6 +457,7 @@ def parse_settings(parser):
     settings = {
         "enabled": boolean(CONFIG_ENABLED),
         "socket": boolean(CONFIG_SOCKET_ENABLED),
+        "ring": boolean(CONFIG_ACTION_RING),
         "slices": number(CONFIG_SLICES_MINIMUM_COUNT, True),
         "threshold": number(CONFIG_DEFAULT_TRESHOLD),
         "disable_time": number(CONFIG_DISABLE_DUE_INACTIVITY_TIME),
@@ -503,7 +511,7 @@ def prepare_requested_layout():
 def load_all_config_values(settings):
     global disable_due_inactivity_time, touchpad_disables_dialpad, activation_time
     global slices_minimum_count, default_treshold, suppress_app_specifics_shortcuts
-    global coactivator_keys, socket_enabled, socket_send_progress_above_treshold
+    global coactivator_keys, socket_enabled, socket_send_progress_above_treshold, ring_enabled
     disable_due_inactivity_time = settings["disable_time"]
     touchpad_disables_dialpad = settings["touchpad_disables"]
     activation_time = settings["activation_time"]
@@ -512,6 +520,9 @@ def load_all_config_values(settings):
     suppress_app_specifics_shortcuts = settings["suppress"]
     coactivator_keys = settings["coactivator_names"]
     socket_enabled = settings["socket"]
+    ring_enabled = settings["ring"]
+    if not ring_enabled:
+        ring.close()
     socket_send_progress_above_treshold = settings["progress_threshold"]
     if settings["enabled"] != dialpad:
         if settings["enabled"]:
@@ -723,6 +734,9 @@ def activate_dialpad(persist=True):
 
     dialpad = True
 
+    if ring_enabled:
+        ring.open()
+
     if socket_enabled:
         enabled = {CONFIG_ENABLED: dialpad}
         if runtime is not None and runtime.current is not None:
@@ -746,6 +760,7 @@ def deactivate_dialpad(persist=True):
         config_set(CONFIG_ENABLED, False)
 
     dialpad = False
+    ring.close()
 
     if socket_enabled:
         send_to_socket({CONFIG_ENABLED: dialpad})
@@ -962,6 +977,7 @@ def finish_gesture(now, cancelled=False):
     gesture = runtime.gesture
     if not gesture.active:
         return
+    ring.lift()
     gesture.release_pending = True
     snapshot = gesture.snapshot
     try:
@@ -1147,6 +1163,9 @@ def process_touch_frame(now):
     if not gesture.active:
         gesture.begin(runtime.current, now)
         gesture.touch_id = picked[0]
+        if ring_enabled and dialpad and not ring.active:
+            # The ring came up after the DialPad was switched on.
+            ring.open()
     _, x, y = picked
     gesture.touch_x, gesture.touch_y = x, y
     snapshot = gesture.snapshot
@@ -1171,10 +1190,15 @@ def process_touch_frame(now):
     if distance > geometry.radius or not dialpad:
         gesture.center_triggered = False
         gesture.rotation.reset()
+        ring.lift()
         return
     if not gesture.tap_disabled and (passthrough is None or not passthrough.grabbed):
         set_touchpad_prop_send_events(0)
         gesture.tap_disabled = True
+    if ring.active:
+        # The ring owns the menu and its actions; the dial only points.
+        ring.touch(angle, distance < geometry.center_radius)
+        return
     if distance < geometry.center_radius:
         if not gesture.center_triggered:
             gesture.center_triggered = True

@@ -253,7 +253,7 @@ def remove(path, preserve_config=True):
 
 for name in (
     'dialpad.py', 'dialpad_runtime.py', 'dialpad_desktop.py', 'dialpad_gesture.py',
-    'dialpad_passthrough.py', 'dialpad_skins.py', 'dialpad_skins.json', 'dialpad_icons.py',
+    'dialpad_passthrough.py', 'dialpad_ring.py', 'dialpad_skins.py', 'dialpad_skins.json', 'dialpad_icons.py',
     'dialpad_painter.py', 'dialpad_overlay_gtk.py',
     'dialpad_layout.py', 'dialpad_layout_linux.py',
     'dialpad_layout_manager.py', 'dialpad_layout_editor.py', 'dialpad_ui.py',

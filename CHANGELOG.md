@@ -14,6 +14,7 @@
 - Manager additions ported from Turnpad: a library of ready functions and per-application packs, rules from installed applications, key capture and macro recording from the keyboards (read only, nothing is grabbed), an icon picker, group items and window-title contexts, AI-assisted editing that lists every shell command before import, a first-run setup wizard with this laptop's suggested layout, a skin editor with custom outlines and background pictures, guided calibration, and buttons to switch or reload the running driver.
 - Arch, Debian/Ubuntu and Fedora packages built from `packaging/` with one shared file list, per-user `asus-dialpad-setup`, udev rules, groups and kernel modules; the packaged services use the installer's names and `~/.config/asus-dialpad-driver`.
 - GitHub Actions CI: unit tests on Arch and Python 3.10, syntax checks, building, installing and removing every package, and the Nix package and flake evaluation.
+- `action_ring` setting: with a listening Action Ring (the `dms-action-ring` shell plugin) the DialPad only reports where the finger is, and the ring owns the menu and its actions; without one the layout works as before.
 
 ### Changed
 

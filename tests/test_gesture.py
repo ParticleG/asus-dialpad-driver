@@ -2,6 +2,7 @@
 driver's use of them through AST-extracted functions (no hardware import)."""
 
 import ast
+import json
 import math
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from dialpad_gesture import (
     MT_TOOL_PALM, CalibrationSession, RotationTracker, angular_coverage, fit_circle,
     scroll_acceleration_multiplier, select_dial_touch, slice_index, touch_angle,
 )
+from dialpad_ring import RingLink
 from dialpad_runtime import ContactState, Geometry, GestureState, matching_action
 
 SOURCE = Path(__file__).resolve().parents[1] / "dialpad.py"
@@ -208,7 +210,7 @@ class DriverFrameTests(unittest.TestCase):
                                        invalidate_metadata=mock.Mock(), request_metadata=mock.Mock()),
             "dialpad": True, "socket_enabled": False, "pressed_keys": frozenset(),
             "activation_time": 1, "coactivator_keys": (), "default_treshold": 30,
-            "socket_send_progress_above_treshold": 120, "multi_app_mode_icons": [],
+            "socket_send_progress_above_treshold": 120, "ring": RingLink(""), "ring_enabled": False, "multi_app_mode_icons": [],
             "emulate_shortcuts": emulate, "matching_action": matching_action,
             "select_dial_touch": select_dial_touch, "slice_index": slice_index,
             "scroll_acceleration_multiplier": scroll_acceleration_multiplier,
@@ -265,6 +267,29 @@ class DriverFrameTests(unittest.TestCase):
         self.assertFalse(self.namespace["runtime"].gesture.active)
         self.assertEqual(self.sent, [])
         self.namespace["set_touchpad_prop_send_events"].assert_not_called()
+
+    def test_an_action_ring_gets_the_touch_and_the_layout_does_not_act(self):
+        messages = []
+        link = RingLink("/run/ring.sock", connect=lambda path: SimpleNamespace(
+            sendall=lambda data: messages.append(json.loads(data)), close=lambda: None))
+        self.namespace.update(ring=link, ring_enabled=True)
+        self.frame(0.0, *self.put(0, 1, self.ring(0)), ("BTN_TOUCH", 1))
+        self.frame(1.0, *self.put(0, point=self.ring(40)))
+        self.frame(1.1, *self.put(0, point=(CX, CY)))
+        self.frame(1.2, *self.put(0, -1), ("BTN_TOUCH", 0))
+        self.assertEqual(self.sent, [])
+        self.assertEqual([(message["type"], message.get("center")) for message in messages],
+                         [("open", None), ("touch", False), ("touch", False), ("touch", True), ("lift", None)])
+        self.assertAlmostEqual(messages[2]["angle"], 40, delta=0.5)
+
+    def test_without_a_listening_ring_the_layout_acts(self):
+        def refuse(path):
+            raise ConnectionRefusedError()
+
+        self.namespace.update(ring=RingLink("/run/ring.sock", connect=refuse), ring_enabled=True)
+        self.frame(0.0, *self.put(0, 1, self.ring(0)), ("BTN_TOUCH", 1))
+        self.frame(1.0, *self.put(0, point=self.ring(40)))
+        self.assertEqual(self.sent, [("clockwise", 1)])
 
 
 if __name__ == "__main__":

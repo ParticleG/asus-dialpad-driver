@@ -234,7 +234,7 @@ LOGS_INSTALL_LOG_FILE_PATH="$LOGS_DIR_PATH/$LOGS_INSTALL_LOG_FILE_NAME"
     # Existing layouts, configuration and recovery are deliberately preserved.
     dialpad_install_backend || exit 1
     install -m 644 -- dialpad.py dialpad_runtime.py dialpad_desktop.py dialpad_gesture.py \
-        dialpad_passthrough.py "$INSTALL_DIR_PATH/" || exit 1
+        dialpad_passthrough.py dialpad_ring.py "$INSTALL_DIR_PATH/" || exit 1
 
     if [[ -f "$CONFIG_FILE_PATH" ]]; then
         echo "Preserving configuration: $CONFIG_FILE_PATH"

@@ -26,6 +26,7 @@ from dialpad_overlay import BOX_WIDTH, DIAL_SCALE, OverlayCanvas
 from dialpad_overlay_gtk import PRELOADED, preload_command, wants_layer_shell, without_preload
 from dialpad_painter import ICON_R, parse_feedback
 from dialpad_gesture import scroll_acceleration_multiplier, select_dial_touch, slice_index
+from dialpad_ring import RingLink
 from dialpad_runtime import Geometry, GestureState, matching_action
 from dialpad_skins import builtin_skins, resolve_skin, skin_payload
 
@@ -129,7 +130,7 @@ class OverlayTests(unittest.TestCase):
             "METADATA_WAIT": 0,
             "runtime": runtime, "socket_enabled": True, "dialpad": True,
             "pressed_keys": frozenset(), "multi_app_mode_icons": [None] * 4,
-            "default_treshold": 60, "socket_send_progress_above_treshold": 30,
+            "default_treshold": 60, "socket_send_progress_above_treshold": 30, "ring": RingLink(""), "ring_enabled": False,
             "send_to_socket": self.canvas.set_feedback,
             "emulate_shortcuts": lambda *args: matching_action(*args[:5]),
             "matching_action": matching_action, "select_dial_touch": select_dial_touch,

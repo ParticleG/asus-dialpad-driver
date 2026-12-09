@@ -16,6 +16,7 @@ from libevdev import EV_ABS, EV_KEY, EV_SYN, InputEvent, device
 
 from dialpad_gesture import scroll_acceleration_multiplier, select_dial_touch, slice_index
 from dialpad_passthrough import TouchpadPassthrough
+from dialpad_ring import RingLink
 from dialpad_runtime import CONTACT_KEYS, ContactState, Geometry, GestureState, matching_action
 
 SOURCE = Path(__file__).resolve().parents[1] / "dialpad.py"
@@ -182,7 +183,7 @@ class InputRecoveryTests(unittest.TestCase):
             "last_event_time": None, "pressed_keys": frozenset(), "multi_app_mode_icons": [None] * 3,
             "dialpad": True, "socket_enabled": False, "activation_time": 1, "coactivator_keys": (),
             "disable_due_inactivity_time": 0, "default_treshold": 90,
-            "socket_send_progress_above_treshold": 120,
+            "socket_send_progress_above_treshold": 120, "ring": RingLink(""), "ring_enabled": False,
             "emulate_shortcuts": emulate_shortcuts, "matching_action": matching_action,
             "select_dial_touch": select_dial_touch, "slice_index": slice_index,
             "scroll_acceleration_multiplier": scroll_acceleration_multiplier,

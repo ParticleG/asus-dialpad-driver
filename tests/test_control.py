@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 from dialpad_gesture import MT_TOOL_PALM, CalibrationSession
+from dialpad_ring import RingLink
 from dialpad_runtime import ContactState, Geometry
 
 SOURCE = Path(__file__).resolve().parents[1] / "dialpad.py"
@@ -140,6 +141,7 @@ class InactivityTests(unittest.TestCase):
             "runtime": SimpleNamespace(contacts=SimpleNamespace(idle=True), current=None),
             "send_value_to_touchpad": mock.Mock(), "config_set": mock.Mock(), "CONFIG_ENABLED": "enabled",
             "socket_enabled": False, "multi_app_mode": False, "send_to_socket": mock.Mock(),
+            "ring": RingLink(""), "ring_enabled": False,
             "toggle_top_right_icon": mock.Mock(), "start_calibration": mock.Mock(),
             "end_calibration": mock.Mock(),
         }

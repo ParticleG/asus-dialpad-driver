@@ -22,7 +22,7 @@ for node in tree.body:
         exec(ast.unparse(node), {})
 print("driver imports ok")
 
-import dialpad_desktop, dialpad_gesture, dialpad_passthrough, dialpad_runtime  # noqa: E402,E401,F401
+import dialpad_desktop, dialpad_gesture, dialpad_passthrough, dialpad_ring, dialpad_runtime  # noqa: E402,E401,F401
 import dialpad_capture, dialpad_icons, dialpad_presets, dialpad_skins  # noqa: E402,E401,F401
 from dialpad_layout import discover_layouts, load_path  # noqa: E402
 import dialpad_layout_linux  # noqa: E402

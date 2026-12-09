@@ -768,6 +768,7 @@ slices_minimum_count = 4
 | `touchpad_disables_dialpad`                    |          | `1`            | when Touchpad is disabled DialPad is disabled aswell
 | **User Interface**                                |          |
 | `socket_enabled`                                     |          | `1`               | Send floating-overlay feedback; independent of the manager/status endpoint and shortcut execution
+| `action_ring`                                     |          | `0`               | Act as the input of an Action Ring listening on `$XDG_RUNTIME_DIR/dms-action-ring.sock` (see `dialpad_ring.py`): the ring owns the menu and actions, and this layout is used only while no ring listens
 | `socket_send_progress_above_treshold`                                     |          | `120`               | Is send progress when command `value` is not defined and angle is above this
 | `skin`                                     |          | `glass`               | Overlay skin: a built-in id or a file `<config_dir>/skins/<id>.json`
 | `overlay_position`                                     |          | `center`               | Where the layer-shell overlay sits on the output: `center`, `top` or `bottom`
