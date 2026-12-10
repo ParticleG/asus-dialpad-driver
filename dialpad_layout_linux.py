@@ -62,8 +62,10 @@ def close_virtual_device(device) -> None:
     native = device._uinput
     if native is not None:
         device._uinput = None
-        with native:
-            pass
+        # Older bindings destroy the device in __del__ when this last reference drops.
+        if hasattr(type(native), "__exit__"):
+            with native:
+                pass
 
 
 def typing_keyboards(devices: str) -> list[tuple[str, str]]:
@@ -289,7 +291,8 @@ def _trusted_python(data: bytes, source: LayoutSource) -> Layout:
         if isinstance(value, (list, tuple)):
             return [ordinary(item) for item in value]
         # Event aliases retain their symbolic identity when libevdev exposes it.
-        if getattr(value, "type", None) in (libevdev.EV_KEY, libevdev.EV_REL):
+        event_type = getattr(value, "type", None)
+        if event_type is libevdev.EV_KEY or event_type is libevdev.EV_REL:
             return value.name
         return value
 
@@ -629,6 +632,7 @@ def save_calibration(config_dir, base_identifier, geometry, destination=None, in
     in_place = path.exists() and path.resolve() == loaded.source.path.resolve()
     if path.exists() and not in_place:
         raise FileExistsError(f"Layout {destination!r} already exists; choose another identifier")
+    path.parent.mkdir(parents=True, exist_ok=True)
     save_layout(path, layout, expected_revision=loaded.revision if in_place else None, overwrite=in_place)
     return activate_layout(config_dir, destination, install_dir)
 

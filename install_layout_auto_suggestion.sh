@@ -113,26 +113,25 @@ else
 fi
 
 available=$(dialpad_config_cli list --identifiers) || return
-local suggestion=$SUGGESTED_LAYOUT
+local suggestion=''
 while IFS= read -r option; do
     if [[ "$option" == "$SUGGESTED_LAYOUT-$DEVICE_ID" ]]; then
         suggestion=$option
         break
+    elif [[ "$option" == "$SUGGESTED_LAYOUT" ]]; then
+        suggestion=$option
     fi
 done <<< "$available"
-while IFS= read -r option; do
-    if [[ "$option" == "$suggestion" ]]; then
-        echo
-        read -r -p "Use the recommended layout '$suggestion' for $LAPTOP_NAME_FULL? [y/N] " RESPONSE
-        case "$RESPONSE" in
-            [yY][eE][sS]|[yY])
-                LAYOUT_AUTO_SUGGESTION=1
-                LAYOUT_NAME=$suggestion
-                ;;
-        esac
-        break
-    fi
-done <<< "$available"
+if [[ -n "$suggestion" ]]; then
+    echo
+    read -r -p "Use the recommended layout '$suggestion' for $LAPTOP_NAME_FULL? [y/N] " RESPONSE
+    case "$RESPONSE" in
+        [yY][eE][sS]|[yY])
+            LAYOUT_AUTO_SUGGESTION=1
+            LAYOUT_NAME=$suggestion
+            ;;
+    esac
+fi
 }
 
 dialpad_suggest_layout || exit 1

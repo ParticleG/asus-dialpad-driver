@@ -27,5 +27,6 @@ for unit in asus_dialpad_driver@ asus_dialpad_driver_ui@; do
     # The user services are enabled per user by asus-dialpad-setup, never for every user.
     test ! -e "/etc/systemd/user/graphical-session.target.wants/$unit.service"
 done
-getent group i2c >/dev/null && getent group uinput >/dev/null
+getent group i2c >/dev/null
+getent group uinput >/dev/null
 echo "files ok"

@@ -2,6 +2,11 @@
 
 # Sourced helpers: defining these functions never installs packages or starts services.
 DIALPAD_SOURCE_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+DIALPAD_MANAGER_FILES=(
+    dialpad_layout_manager.py dialpad_layout_editor.py dialpad_manager_dialogs.py
+    dialpad_presets.py dialpad_capture.py dialpad_overlay.py dialpad_painter.py
+    dialpad_help.py dialpad_i18n.py laptop_dialpad_layouts laptop_touchpad_dialpad_layouts.csv
+)
 
 dialpad_init_paths() {
     PYTHON=${PYTHON:-$(command -v python3)}
@@ -230,7 +235,7 @@ PY
 }
 
 dialpad_remove_program_files() {
-    "$PYTHON" - "$INSTALL_DIR_PATH" "$CONFIG_FILE_DIR_PATH" "${1:-0}" <<'PY'
+    "$PYTHON" - "$INSTALL_DIR_PATH" "$CONFIG_FILE_DIR_PATH" "${1:-0}" "${DIALPAD_MANAGER_FILES[@]}" <<'PY'
 from pathlib import Path
 import shutil
 import sys
@@ -254,11 +259,9 @@ def remove(path, preserve_config=True):
 for name in (
     'dialpad.py', 'dialpad_runtime.py', 'dialpad_desktop.py', 'dialpad_gesture.py',
     'dialpad_passthrough.py', 'dialpad_skins.py', 'dialpad_skins.json', 'dialpad_icons.py',
-    'dialpad_painter.py', 'dialpad_overlay_gtk.py',
+    'dialpad_overlay_gtk.py', 'dialpad_ui.py',
     'dialpad_layout.py', 'dialpad_layout_linux.py',
-    'dialpad_layout_manager.py', 'dialpad_layout_editor.py', 'dialpad_ui.py',
-    'dialpad_overlay.py', 'dialpad_help.py', 'dialpad_i18n.py',
-    'dialpad_events.json', '.env', '__pycache__',
+    'dialpad_events.json', '.env', '__pycache__', *sys.argv[4:],
 ):
     remove(install / name)
 for language in ('en_US', 'zh_CN', 'zh_TW'):

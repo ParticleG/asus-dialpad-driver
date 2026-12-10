@@ -1,6 +1,7 @@
 """Distribution packages and the hardening of every user service."""
 
 import configparser
+import os
 from pathlib import Path
 import re
 import shutil
@@ -89,6 +90,67 @@ class PackageFilesTests(unittest.TestCase):
         unpackaged = [path for path in installed
                       if not any(path == entry or path.startswith(entry + "/") for entry in entries)]
         self.assertEqual(unpackaged, [])
+
+    def test_file_check_fails_when_i2c_group_is_missing(self):
+        # Run the package checker against the actual staged files, not /usr.
+        command = """
+test() { builtin test "${@:1:$#-1}" "$STAGE${!#}"; }
+grep() { command grep "${@:1:$#-1}" "$STAGE${!#}"; }
+getent() { echo "checking $*" >&2; [[ "$*" == 'group uinput' ]]; }
+source "$1"
+"""
+        result = subprocess.run(["bash", "-c", command, "file-test", str(REPO / "packaging/check-files.sh")],
+                                env=dict(os.environ, STAGE=str(self.root)), text=True, capture_output=True)
+        self.assertIn("checking group i2c", result.stderr)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+
+    def test_setup_only_enables_an_importable_overlay(self):
+        for desktop, available, force_qt, enabled, missing in (
+            ("x11", {"qt"}, False, False, "python-cairo"),
+            ("x11", {"cairo"}, False, False, "pyside6"),
+            ("x11", {"cairo", "qt"}, False, True, ""),
+            ("wayland", {"cairo", "gtk"}, False, True, ""),
+            ("wayland", {"cairo", "qt"}, False, True, ""),
+            ("wayland", {"cairo"}, False, False, "gtk4-layer-shell"),
+            ("wayland", {"cairo", "gtk"}, True, False, "pyside6"),
+        ):
+            with self.subTest(desktop=desktop, available=available, force_qt=force_qt), tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                # Simulate the optional system modules without requiring the UI packages.
+                for module, dependency, body in (
+                    ("cairo.py", "cairo", ""),
+                    ("PySide6/__init__.py", "qt", ""),
+                    ("PySide6/QtWidgets.py", "qt", "QApplication = object\n"),
+                    ("gi/__init__.py", "gtk", "def require_version(*args): pass\ndef require_foreign(*args): pass\n"),
+                    ("gi/repository/__init__.py", "gtk", "Gtk = Gtk4LayerShell = object\n"),
+                ):
+                    path = directory / module
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(body if dependency in available else "raise ImportError\n")
+                command = """
+id() { if [[ $1 == -u ]]; then echo 1000; else echo 'input i2c uinput'; fi; }
+sudo() { return 1; }
+systemctl() { echo "$*" >> "$HOME/services"; }
+asus-dialpad-layout() { echo "$*" >> "$HOME/layout"; }
+source "$0"
+"""
+                env = dict(HOME=tmp, PATH=os.defpath, USER="tester", PYTHONPATH=tmp,
+                           XDG_SESSION_TYPE=desktop, XDG_CURRENT_DESKTOP="niri" if desktop == "wayland" else "",
+                           WAYLAND_DISPLAY="wayland-0" if desktop == "wayland" else "",
+                           DIALPAD_OVERLAY="qt" if force_qt else "")
+                result = subprocess.run(["bash", "-c", command, str(REPO / "packaging/asus-dialpad-setup")],
+                                        cwd=tmp, env=env, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual((directory / "layout").read_text().splitlines(),
+                                 [f"config-set socket_enabled {int(enabled)}"])
+                services = (directory / "services").read_text().splitlines()
+                self.assertIn("--user enable asus_dialpad_driver@tester.service", services)
+                overlay = "asus_dialpad_driver_ui@tester.service"
+                self.assertEqual(f"--user enable {overlay}" in services, enabled)
+                self.assertEqual(f"--user restart {overlay}" in services, enabled)
+                if not enabled:
+                    self.assertIn(f"--user disable --now {overlay}", services)
+                    self.assertIn(missing, result.stdout + result.stderr)
 
     def test_version_follows_the_latest_release_and_commit(self):
         if not (REPO / ".git").exists() or not shutil.which("git"):

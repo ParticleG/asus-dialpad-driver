@@ -26,7 +26,7 @@ from dialpad_overlay import BOX_WIDTH, DIAL_SCALE, OverlayCanvas
 from dialpad_overlay_gtk import PRELOADED, preload_command, wants_layer_shell, without_preload
 from dialpad_painter import ICON_R, parse_feedback
 from dialpad_gesture import scroll_acceleration_multiplier, select_dial_touch, slice_index
-from dialpad_runtime import Geometry, GestureState, matching_action
+from dialpad_runtime import Geometry, GestureState, function_metadata, matching_action
 from dialpad_skins import builtin_skins, resolve_skin, skin_payload
 
 CENTER = BOX_WIDTH / 2
@@ -91,18 +91,20 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(self.canvas.selected_index, selected_index)
         self.assert_selection(None)
 
-    def driver_feedback(self, second_title):
-        snapshot = SimpleNamespace(
-            prepared=SimpleNamespace(settings={}, modifiers=frozenset()),
-            profile={
+    def driver_feedback(self, second_title=None, *, profile=None):
+        if profile is None:
+            profile = {
                 "center": [{"trigger": "immediate"}],
                 "First": {"title": "Shared"},
                 "Second": {"title": second_title, "clockwise": [
                     {"trigger": "immediate", "title": "Rotation feedback"}]},
-            },
-            function_names=("First", "Second", None, None),
-            function_titles=("Shared", second_title, None, None),
-            function_icons=(None,) * 4,
+            }
+        names, icons = function_metadata(profile, 4)
+        snapshot = SimpleNamespace(
+            prepared=SimpleNamespace(settings={}, modifiers=frozenset()), profile=profile,
+            function_names=names, function_icons=icons,
+            function_titles=tuple(profile[name].get("title", name) if name is not None else None
+                                  for name in names),
             geometry=Geometry(0, 0, 100, 30, (200, 210, 200, 210)),
         )
         pending = []
@@ -204,6 +206,17 @@ class OverlayTests(unittest.TestCase):
                 self.canvas.set_feedback({"title": "Shared"})
                 self.assert_selection(None)
 
+    def test_release_hint_is_painted_only_for_a_selected_ring_function(self):
+        for payload, expected_hint in (
+            ({"title": "Scroll", "selected_index": None}, False),
+            ({"titles": ["Volume"], "title": "Volume", "selected_index": 0}, True),
+        ):
+            with self.subTest(payload=payload):
+                self.canvas.labels = None
+                rendered = self.image(payload)
+                self.canvas.labels = {"release": ""}
+                self.assertEqual(self.image() != rendered, expected_hint)
+
     def test_driver_selection_survives_actions_metadata_and_confirmed_release(self):
         for title in ("Shared", ""):
             with self.subTest(title=title):
@@ -294,6 +307,20 @@ class OverlayTests(unittest.TestCase):
         restored = without_preload(environment)
         self.assertEqual(restored["LD_PRELOAD"], "libother.so")
         self.assertNotIn(PRELOADED, restored)
+
+    def test_single_function_center_value_after_lift_does_not_mark_it_pressed(self):
+        driver = self.driver_feedback(profile={"center": [
+            {"trigger": "release", "title": "Volume", "value_query": "read-volume", "unit": "%"}]})
+        driver.get_current_value.side_effect = lambda entry: "42" if entry.get("value_query") else None
+        driver.publish_runtime_snapshot(driver.runtime.current)
+        driver.runtime.contacts.position.return_value = (0, 0)
+        driver.process_touch_frame(1)
+        self.assertTrue(self.canvas.center_pressed)
+        driver.runtime.contacts.touching = False
+        driver.process_touch_frame(2)
+        driver.flush_metadata()
+        self.assertFalse(self.canvas.center_pressed)
+        self.assertEqual((self.canvas.title, self.canvas.value, self.canvas.unit), ("Volume", "42", "%"))
 
     def test_center_feedback_preserves_numeric_value_but_clears_gesture_progress(self):
         self.canvas.set_feedback({"value": "42", "unit": "%", "value_show_only_progress": False})

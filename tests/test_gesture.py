@@ -207,7 +207,7 @@ class DriverFrameTests(unittest.TestCase):
             "runtime": SimpleNamespace(contacts=self.contacts, gesture=GestureState(), current=snapshot,
                                        invalidate_metadata=mock.Mock(), request_metadata=mock.Mock()),
             "dialpad": True, "socket_enabled": False, "pressed_keys": frozenset(),
-            "activation_time": 1, "coactivator_keys": (), "default_treshold": 30,
+            "activation_time": 1, "default_treshold": 30,
             "socket_send_progress_above_treshold": 120, "multi_app_mode_icons": [],
             "emulate_shortcuts": emulate, "matching_action": matching_action,
             "select_dial_touch": select_dial_touch, "slice_index": slice_index,

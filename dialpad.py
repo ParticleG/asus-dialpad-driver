@@ -134,7 +134,6 @@ keymap_loaded = False
 multi_app_mode = None
 multi_app_mode_titles = None
 multi_app_mode_icons = None
-coactivator_keys = None
 
 if xdg_session_type == "x11":
 
@@ -173,6 +172,7 @@ else:
         sys.exit(1)
 
 dialpad: bool = False
+applied_enabled = None
 
 # Keep the positional interface. An argv fallback is never persisted as layout.
 model = sys.argv[1] if len(sys.argv) > 1 else None
@@ -503,18 +503,22 @@ def prepare_requested_layout():
 def load_all_config_values(settings):
     global disable_due_inactivity_time, touchpad_disables_dialpad, activation_time
     global slices_minimum_count, default_treshold, suppress_app_specifics_shortcuts
-    global coactivator_keys, socket_enabled, socket_send_progress_above_treshold
+    global applied_enabled, socket_enabled, socket_send_progress_above_treshold
     disable_due_inactivity_time = settings["disable_time"]
     touchpad_disables_dialpad = settings["touchpad_disables"]
     activation_time = settings["activation_time"]
     slices_minimum_count = settings["slices"]
     default_treshold = settings["threshold"]
     suppress_app_specifics_shortcuts = settings["suppress"]
-    coactivator_keys = settings["coactivator_names"]
     socket_enabled = settings["socket"]
     socket_send_progress_above_treshold = settings["progress_threshold"]
-    if settings["enabled"] != dialpad:
-        if settings["enabled"]:
+    enabled = settings["enabled"]
+    # A context-only publication reuses the old settings; it must not undo a live toggle.
+    if enabled == applied_enabled:
+        return
+    applied_enabled = enabled
+    if enabled != dialpad:
+        if enabled:
             activate_dialpad(persist=False)
         else:
             deactivate_dialpad(persist=False)
@@ -610,7 +614,10 @@ def prepare_virtual_device(prepared, context, previous):
     layout_name = context.get("layout_name")
     if (display and context.get("set_x11_layout") and layout_name and
             x11_last_set_layout != layout_name):
-        subprocess.run(["setxkbmap", layout_name, "-display", display_var], check=True)
+        try:
+            subprocess.run(["setxkbmap", layout_name, "-display", display_var], check=True)
+        except (OSError, subprocess.CalledProcessError) as error:
+            log.warning("Cannot set X11 keyboard layout %s: %s", layout_name, error)
         x11_last_set_layout = layout_name
     # Layout bindings are explicit evdev codes, not guesses from keyboard symbols.
     # Keymap changes only affect named co-activators, resolved before publication.
@@ -765,10 +772,14 @@ def set_touchpad_prop_send_events(value):
         log.debug("No desktop method changed touchpad send-events to %s", value)
 
 
-def are_modifier_keys_pressed(modifier_names):
-    if not modifier_names:
+def are_modifier_keys_pressed(coactivators):
+    if not coactivators:
         return True
-    return bool(runtime.current.coactivators) and runtime.current.coactivators <= pressed_keys
+    if display:
+        # The X server sees the core keyboard, including keys held on other input devices.
+        held = xkb_conn.core.QueryKeymap().reply().keys
+        return all(any(held[code // 8] & (1 << (code % 8)) for code in keys) for keys in coactivators)
+    return all(not keys.isdisjoint(pressed_keys) for keys in coactivators)
 
 
 def get_current_value(shortcut_entry):
@@ -940,7 +951,7 @@ def center_action(gesture, pressed, now):
         request_action_metadata(shortcut, active_function(gesture), gesture_feedback(gesture))
     else:
         gesture.display_title = shortcut.get("title", gesture.display_title)
-        request_action_metadata(shortcut, {}, {"input": "center", **gesture_feedback(gesture)})
+        request_action_metadata(shortcut, {}, gesture_feedback(gesture))
     return True
 
 
@@ -1157,7 +1168,7 @@ def process_touch_frame(now):
         gesture.within_icon = True
         if (gesture.started is not None and not gesture.icon_activated and
                 not gesture.coactivator_blocked and now - gesture.started >= activation_time):
-            if dialpad or are_modifier_keys_pressed(coactivator_keys):
+            if dialpad or are_modifier_keys_pressed(snapshot.coactivators):
                 toggle_top_right_icon(dialpad)
                 gesture.icon_activated = True
             else:
@@ -1446,63 +1457,66 @@ def gsettingsGet(path, name):
 
 
 def resolve_coactivators(names, context):
+    """One group of interchangeable keys per required name: X keycodes on X11, evdev codes on Wayland."""
     if not names:
         return frozenset()
     aliases = {
-        "Control": "Control_L", "Shift": "Shift_L", "Lock": "Caps_Lock",
-        "Mod1": "Alt_L", "Mod2": "Num_Lock", "Mod3": "Caps_Lock",
-        "Mod4": "Super_L", "Mod5": "ISO_Level3_Shift", "NumLock": "Num_Lock",
-        "Alt": "Alt_L", "LevelThree": "ISO_Level3_Shift", "LAlt": "Alt_L",
-        "RAlt": "Alt_R", "RControl": "Control_R", "LControl": "Control_L",
-        "ScrollLock": "Scroll_Lock", "LevelFive": "ISO_Level5_Shift",
-        "AltGr": "ISO_Level3_Shift", "Meta": "Super_L", "Super": "Super_L",
-        "Hyper": "Hyper_L",
+        "Shift": ("Shift_L", "Shift_R"), "Control": ("Control_L", "Control_R"), "Lock": ("Caps_Lock",),
+        "Mod1": ("Alt_L", "Alt_R"), "Mod2": ("Num_Lock",), "Mod3": ("Caps_Lock",),
+        "Mod4": ("Super_L", "Super_R"), "Mod5": ("ISO_Level3_Shift",), "NumLock": ("Num_Lock",),
+        "LevelThree": ("ISO_Level3_Shift",), "LAlt": ("Alt_L",), "RAlt": ("Alt_R",),
+        "RControl": ("Control_R",), "LControl": ("Control_L",), "ScrollLock": ("Scroll_Lock",),
+        "LevelFive": ("ISO_Level5_Shift",), "Hyper": ("Hyper_L", "Hyper_R"),
     }
-    indices = {"Shift": 0, "Lock": 1, "Control": 2, "Alt": 3, "Mod1": 3,
-               "Mod2": 4, "Mod3": 5, "Mod4": 6, "Mod5": 7, "AltGr": 7}
+    mod_aliases = {"Alt": "Mod1", "Meta": "Mod4", "Super": "Mod4", "AltGr": "Mod5"}
     resolved = set()
-    if display and X11_LIBS_AVAILABLE:
+    if display:
+        indices = {"Shift": 0, "Lock": 1, "Control": 2, "Mod1": 3,
+                   "Mod2": 4, "Mod3": 5, "Mod4": 6, "Mod5": 7}
         if context.get("x11_mapping") is not None:
             display.refresh_keyboard_mapping(context["x11_mapping"])
         mapping = display.get_modifier_mapping()
         for name in names:
-            if name in indices:
-                keycode = next((code for code in mapping[indices[name]] if code), 0)
+            mod = mod_aliases.get(name, name)
+            if mod in indices:
+                keys = frozenset(code for code in mapping[indices[mod]] if code)
             else:
-                keycode = display.keysym_to_keycode(Xlib.XK.string_to_keysym(aliases.get(name, name)))
-            if not 8 <= keycode < len(EV_KEY.codes) + 8:
+                keys = frozenset(code for symbol in aliases.get(mod, (mod,))
+                                 for code, _ in display.keysym_to_keycodes(Xlib.XK.string_to_keysym(symbol)))
+            if not keys:
                 raise ValueError(f"Cannot resolve co-activator {name!r} in the X11 keymap")
-            resolved.add(EV_KEY.codes[keycode - 8])
+            resolved.add(keys)
         return frozenset(resolved)
     state = context.get("keyboard_state")
     if state is None:
         raise ValueError("Wayland keymap is unavailable for configured co-activators")
     keymap = state.get_keymap()
     mod_names = {keymap.mod_get_name(index): index for index in range(keymap.num_mods())}
+    requirements = {}
     for name in names:
-        desired_mod = {"Alt": "Mod1", "Meta": "Mod4", "Super": "Mod4",
-                       "AltGr": "Mod5"}.get(name, name)
-        target_symbol = xkb.keysym_from_name(aliases.get(name, name))
-        found = None
-        for keycode in keymap:
-            if not 8 <= keycode < len(EV_KEY.codes) + 8:
-                continue
+        mod = mod_aliases.get(name, name)
+        symbols = {xkb.keysym_from_name(symbol) for symbol in aliases.get(mod, (mod,))}
+        requirements[name] = (mod_names.get(mod), symbols, set())
+    check_mods = any(index is not None for index, _, _ in requirements.values())
+    layout_index = context.get("layout_index")
+    for keycode in keymap:
+        if not 8 <= keycode < len(EV_KEY.codes) + 8:
+            continue
+        if check_mods:
+            # Probe each key in isolation so lock and latch actions cannot affect the next key.
             clean = keymap.state_new()
             clean.update_key(keycode, xkb.KeyDirection.XKB_KEY_DOWN)
-            if desired_mod in mod_names and clean.mod_index_is_active(
-                    mod_names[desired_mod], xkb.StateComponent.XKB_STATE_MODS_EFFECTIVE):
-                found = EV_KEY.codes[keycode - 8]
-                break
-            count = keymap.num_layouts_for_key(keycode)
-            layout_index = context.get("layout_index")
-            layouts = (layout_index % count,) if count and layout_index is not None else range(count)
-            if any(target_symbol in keymap.key_get_syms_by_level(keycode, index, 0)
-                   for index in layouts):
-                found = EV_KEY.codes[keycode - 8]
-                break
-        if found is None:
+        count = keymap.num_layouts_for_key(keycode)
+        layouts = (layout_index % count,) if count and layout_index is not None else range(count)
+        symbols = {symbol for index in layouts for symbol in keymap.key_get_syms_by_level(keycode, index, 0)}
+        for index, targets, keys in requirements.values():
+            if (not targets.isdisjoint(symbols) or (index is not None and clean.mod_index_is_active(
+                    index, xkb.StateComponent.XKB_STATE_MODS_EFFECTIVE))):
+                keys.add(EV_KEY.codes[keycode - 8])
+    for name, (_, _, keys) in requirements.items():
+        if not keys:
             raise ValueError(f"Cannot resolve co-activator {name!r} in the Wayland keymap")
-        resolved.add(found)
+        resolved.add(frozenset(keys))
     return frozenset(resolved)
 
 
@@ -1683,8 +1697,11 @@ def load_keymap_listener_x11():
     try:
         while not stop_threads:
             event = display.next_event()
-            if event.type == Xlib.X.MappingNotify and event.request == Xlib.X.MappingKeyboard:
-                runtime.submit_context(x11_mapping=event)
+            if event.type == Xlib.X.MappingNotify:
+                if event.request == Xlib.X.MappingKeyboard:
+                    runtime.submit_context(x11_mapping=event)
+                elif event.request == Xlib.X.MappingModifier:
+                    runtime.submit_context(x11_modifier_mapping=event)
     except Exception:
         if not stop_threads:
             log.exception("X11 keymap listener failed")

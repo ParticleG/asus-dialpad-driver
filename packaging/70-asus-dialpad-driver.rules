@@ -1,10 +1,10 @@
 # Device access for the DialPad driver, which runs as the logged-in user
 # (install_user_groups.sh writes the equivalent rules for install.sh).
-# uaccess gives the user of the active session access; the groups are for
-# setups without logind. Sorted before 73-seat-late.rules so uaccess applies.
+# i2c-dev and hidraw are tagged before 73-seat-late.rules, which grants the
+# active session access; the i2c group covers setups without logind.
 
-# uinput: the virtual keyboard, mouse and touchpad clone of the driver.
-SUBSYSTEM=="misc", KERNEL=="uinput", OPTIONS+="static_node=uinput", TAG+="uaccess", GROUP="uinput", MODE="0660"
+# uinput: access to virtual input devices requires membership in the uinput group.
+SUBSYSTEM=="misc", KERNEL=="uinput", OPTIONS+="static_node=uinput", GROUP="uinput", MODE="0660"
 
 # I2C buses: switching the DialPad and its light (fallback).
 ACTION!="remove", SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", TAG+="uaccess", GROUP="i2c", MODE="0660"

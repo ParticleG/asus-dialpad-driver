@@ -221,7 +221,7 @@ class DriverGroupTests(unittest.TestCase):
                 invalidate_metadata=mock.Mock(), request_metadata=mock.Mock(),
                 actions=SimpleNamespace(submit=self.jobs.append)),
             "dialpad": True, "socket_enabled": False, "pressed_keys": frozenset(),
-            "activation_time": 1, "coactivator_keys": (), "default_treshold": 30,
+            "activation_time": 1, "default_treshold": 30,
             "socket_send_progress_above_treshold": 120, "multi_app_mode_icons": [None, None],
             "matching_action": matching_action, "select_dial_touch": select_dial_touch,
             "slice_index": slice_index, "scroll_acceleration_multiplier": scroll_acceleration_multiplier,

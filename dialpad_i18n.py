@@ -81,7 +81,7 @@ def saved_preference():
     config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     parser = configparser.ConfigParser(interpolation=None)
     try:
-        parser.read(config_home / "asus-dialpad-driver" / "layout-manager.conf", encoding="utf-8")
+        parser.read(config_home / "asus-dialpad-driver" / "layout-manager.ini", encoding="utf-8")
     except (OSError, configparser.Error):
         return "system"
     selected = parser.get("ui", "language", fallback="system")

@@ -88,6 +88,91 @@ class UninstallTests(unittest.TestCase):
         self.assertEqual(unowned.read_bytes(), b"original launcher")
 
 
+@unittest.skipUnless(shutil.which("bash"), "Bash is required for installer stages")
+class InstallStageTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.install = self.root / "installed"
+        self.environment = {
+            "HOME": str(self.root), "PATH": os.defpath, "PYTHON": sys.executable,
+            "REPO": str(ROOT), "INSTALL_DIR_PATH": str(self.install),
+        }
+        (self.root / "non_sudo_check.sh").touch()
+        self.common = self.root / "install_common.sh"
+        self.common.write_text('source "$REPO/install_common.sh"\n')
+
+    def run_stage(self, stage, answer, *, helpers="", after=""):
+        shutil.copyfile(ROOT / stage, self.root / stage)
+        self.common.write_text('source "$REPO/install_common.sh"\n' + helpers)
+        result = subprocess.run(
+            ["bash", "-c", 'set -e; source "./$1"; ' + after, "stage-test", stage],
+            cwd=self.root, env=self.environment, input=answer, text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def test_manager_removal_preserves_only_layouts_and_install_metadata(self):
+        self.environment["DIALPAD_QT_DEPENDENCIES_READY"] = "1"  # no virtualenv or pip
+        self.run_stage("install_layout_manager.sh", "y\n",
+                       after="test -f \"$INSTALL_DIR_PATH/dialpad_layout_manager.py\"; "
+                             "dialpad_remove_program_files 0")
+        self.assertEqual({p.name for p in self.install.iterdir()},
+                         {"layouts", "bundled-layouts.json", ".installation.json"})
+
+    def test_declining_overlay_persists_disabled_on_fresh_install(self):
+        self.run_stage("install_user_interface.sh", "\n", helpers="""
+dialpad_config_cli() {
+    case "$1 $2" in
+        'config-get socket_enabled') ;;
+        'config-set socket_enabled') echo "$3" > "$HOME/socket_enabled" ;;
+        *) return 1 ;;
+    esac
+}
+""")
+        self.assertEqual((self.root / "socket_enabled").read_text().strip(), "0")
+
+    def test_recommended_layout_uses_answer_from_stdin(self):
+        (self.root / "laptop_dialpad_layouts").write_text("FAKE=base\n")
+        helpers = """
+DIALPAD_SOURCE_DIR=$HOME
+dialpad_config_cli() {
+    case "$1" in
+        config-get) ;;
+        list) printf '%s\\n' base base-1234 other ;;
+        *) return 1 ;;
+    esac
+}
+cat() {
+    case "$1" in
+        /sys/devices/virtual/dmi/id/product_name) echo FAKE ;;
+        /proc/bus/input/devices) echo 'N: Name="ASUE:00 04F3:1234 Touchpad"' ;;
+        *) command cat "$@" ;;
+    esac
+}
+"""
+        for answer, expected in (("y", "base-1234"), ("n", "")):
+            with self.subTest(answer=answer):
+                output = self.run_stage("install_layout_auto_suggestion.sh", answer + "\n",
+                                        helpers=helpers, after='echo "selected:${LAYOUT_NAME:-}"')
+                self.assertIn(f"selected:{expected}\n", output)
+
+    def test_pre_package_installer_stages_do_not_require_python(self):
+        # Exercise only the preamble before the logged package/provisioning block.
+        preamble, start_block, _ = (ROOT / "install.sh").read_text().partition("\n{\n")
+        self.assertTrue(start_block)
+        for stage in ("install_security_check.sh", "install_logs.sh"):
+            (self.root / stage).touch()
+        for executable in ("dirname", "date"):
+            (self.root / executable).symlink_to(shutil.which(executable))
+        environment = dict(self.environment, PATH=str(self.root))
+        del environment["PYTHON"]
+        result = subprocess.run([shutil.which("bash"), "-c", preamble], cwd=self.root,
+                                env=environment, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 SUDO_SHIM = """#!/usr/bin/env bash
 # Sandboxed sudo: records every privileged call and removes only files below the
 # test root, so the tests can never touch a production path or run a command.

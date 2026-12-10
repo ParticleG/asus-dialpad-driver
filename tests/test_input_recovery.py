@@ -180,7 +180,7 @@ class InputRecoveryTests(unittest.TestCase):
                 messages=lambda: [], commit=mock.Mock(), metadata_result=lambda: None,
                 invalidate_metadata=mock.Mock(), request_metadata=mock.Mock()),
             "last_event_time": None, "pressed_keys": frozenset(), "multi_app_mode_icons": [None] * 3,
-            "dialpad": True, "socket_enabled": False, "activation_time": 1, "coactivator_keys": (),
+            "dialpad": True, "socket_enabled": False, "activation_time": 1,
             "disable_due_inactivity_time": 0, "default_treshold": 90,
             "socket_send_progress_above_treshold": 120,
             "emulate_shortcuts": emulate_shortcuts, "matching_action": matching_action,

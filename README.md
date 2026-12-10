@@ -211,6 +211,8 @@ $ bash packaging/rpm/build.sh && sudo dnf install ~/.cache/asus-dialpad-driver/r
 $ asus-dialpad-setup              # or: asus-dialpad-setup --no-overlay
 ```
 
+If the overlay's Python dependencies are missing, setup leaves the overlay disabled and still configures the driver. Install the packages named in the warning and rerun `asus-dialpad-setup` to enable it.
+
 The packaged driver starts with the layout chosen in the configuration, otherwise with the layout suggested for this laptop; the layout manager's setup wizard and calibration change it. Do not mix a package with `install.sh`: its user units in `~/.config/systemd/user` shadow the package's, so `asus-dialpad-setup` asks to run `uninstall.sh` first (configuration and layouts are kept). User services run with `NoNewPrivileges`, so commands of dial actions cannot use `sudo` or `pkexec`.
 
 #### NixOS

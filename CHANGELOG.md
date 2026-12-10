@@ -53,6 +53,7 @@
 - Read every queued overlay datagram as one JSON object, so feedback longer than 1024 bytes or with nested data is no longer dropped.
 - Keep upstream's dropped-event recovery semantics in the runtime owner: a contact that was down while frames were lost is ignored until it lifts, so an interrupted gesture cannot run its release action.
 - Remove the hidraw udev rule under the name the installer creates, and treat it as an owned artifact during partial-install removal.
+- A configured co-activator accepts either the left or the right key of its modifier; on X11 it also accepts keys held on another keyboard, as before.
 
 ## 2.6.0 (11.10.2026)
 

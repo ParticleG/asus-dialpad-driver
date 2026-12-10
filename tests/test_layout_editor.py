@@ -105,6 +105,19 @@ class EditorBoundaryTests(unittest.TestCase):
         self.assertEqual(self.window.draft.document["name"], "Local unsaved work")
         self.assertTrue(self.window.draft.dirty)
 
+    def test_new_layout_after_discarding_invalid_geometry_opens_valid_unsaved_draft(self):
+        diameter = self.window.geometry_spins["circle_diameter"]
+        diameter.setValue(0)
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Discard):
+            self.window.new_layout()
+        layout = normalize_document(self.window.draft.document)
+        self.assertEqual(layout.name, "New preset")
+        self.assertEqual(diameter.value(), layout.geometry["circle_diameter"])
+        self.assertIsNone(self.window.source)
+        self.assertIsNone(self.window.source_revision)
+        self.assertIsNone(self.window.layout_list.currentItem())
+        self.assertTrue(self.window.draft.dirty)
+
     def test_saving_new_draft_during_navigation_retains_destination_identity(self):
         self.window.new_layout()
         self.window.draft.document["name"] = "New work to preserve"
@@ -160,6 +173,23 @@ class EditorBoundaryTests(unittest.TestCase):
             self.assertFalse(self.window.save_current())
         self.assertEqual(self.path.read_bytes(), before)
         self.assertTrue(self.window.raw_editor.isReadOnly())
+
+    def test_pending_removal_ignores_rejection_until_generation_advances(self):
+        pending = PendingRemoval("rename", self.path, "first", self.window.source_revision,
+                                 "second", "new-rev", self.path.with_name("second.json"), "instance", 8)
+        self.window.pending_removal = pending
+        self.window.offline = False
+        status = {"instance_id": "instance", "state": "rejected", "generation": 8}
+        with mock.patch.object(self.window, "_linux_adapter") as adapter, mock.patch.object(self.window, "_error") as error:
+            adapter.return_value.get_status.return_value = status
+            self.window.poll_runtime()
+            self.assertIs(self.window.pending_removal, pending)
+            error.assert_not_called()
+            adapter.return_value.get_status.return_value = {**status, "generation": 9}
+            self.window.poll_runtime()
+            self.assertIsNone(self.window.pending_removal)
+            error.assert_called_once()
+        self.assertTrue(self.path.exists())
 
     def test_offline_delete_refuses_without_touching_file(self):
         before = self.path.read_bytes()

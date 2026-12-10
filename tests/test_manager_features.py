@@ -215,6 +215,25 @@ class ManagerFeatureTests(QtCase):
         self.assertNotIn("contexts", draft)
         normalize_document(draft)
 
+    def test_typed_rule_names_are_lowercase_and_case_only_duplicates_are_refused(self):
+        with mock.patch("dialpad_layout_manager.QInputDialog.getText",
+                        side_effect=[("Firefox", True), ("Code", True), ("CODE", True), ("Blender", True)]), \
+                mock.patch.object(self.window, "_error") as error:
+            self.window.add_rule()
+            self.assertEqual(self.window._rule_name(), "firefox")
+            self.assertIn("firefox", self.window.draft.document["app_shortcuts"])
+            self.window.rename_rule()
+            expected = ["blender", "none", "code"]
+            self.assertEqual(list(self.window.draft.document["app_shortcuts"]), expected)
+            self.assertEqual(self.window._rule_name(), "code")
+            error.assert_not_called()
+            self.window.add_rule()
+            error.assert_called_once()
+            error.reset_mock()
+            self.window.rename_rule()
+            error.assert_called_once()
+            self.assertEqual(list(self.window.draft.document["app_shortcuts"]), expected)
+
     def test_packs_and_installed_applications_add_rules(self):
         with mock.patch("dialpad_layout_manager.pack_dialog", accepted(selected=lambda: "krita")):
             self.window.apply_pack()

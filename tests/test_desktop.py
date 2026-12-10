@@ -11,7 +11,8 @@ import unittest
 from unittest import mock
 
 from dialpad_desktop import (
-    DBUS_NAME, KWIN_PLUGIN_NAME, ActiveWindow, KWinScript, SendEventsMethod,
+    DBUS_INTERFACE, DBUS_NAME, DESKTOP_INTROSPECTION, KWIN_PLUGIN_NAME,
+    ActiveWindow, KWinScript, SendEventsMethod,
     TouchpadSendEvents, WindowBackend, binary_from_pid, compositor_backends,
     handle_desktop_call, hyprland_instance, hyprland_instance_for_display, kwin_script_text,
     niri_socket, send_events_methods, sway_socket, uses_gnome_input_sources,
@@ -293,6 +294,25 @@ class KWinScriptTests(unittest.TestCase):
         self.assertTrue(handle_desktop_call("SetActiveWindow", (0, ""), lambda *w: windows.append(w)))
         self.assertFalse(handle_desktop_call("Toggle", (), lambda *w: windows.append(w)))
         self.assertEqual(windows, [(SELF, "Doc"), (None, None)])
+
+    def test_kwin_signed_pid_payload_is_accepted_and_updates_the_window(self):
+        try:
+            from gi.repository import Gio, GLib
+        except ImportError:
+            self.skipTest("PyGObject is unavailable")
+
+        node = Gio.DBusNodeInfo.new_for_xml(DESKTOP_INTROSPECTION)
+        method = node.lookup_interface(DBUS_INTERFACE).lookup_method("SetActiveWindow")
+        signature = "(" + "".join(arg.signature for arg in method.in_args) + ")"
+        for pid, caption, expected in ((os.getpid(), "Doc", (SELF, "Doc")),
+                                       (-1, "Unknown", (None, "Unknown")),
+                                       (0, "", (None, None))):
+            with self.subTest(pid=pid):
+                params = GLib.Variant("(is)", (pid, caption))
+                self.assertTrue(params.is_of_type(GLib.VariantType(signature)), signature)
+                update = mock.Mock()
+                self.assertTrue(handle_desktop_call(method.name, params.unpack(), update))
+                update.assert_called_once_with(*expected)
 
 
 if __name__ == "__main__":

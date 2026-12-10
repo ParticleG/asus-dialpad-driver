@@ -125,16 +125,18 @@ ACTIVATION = compile(ast.Module(body=[
     node for node in ast.parse(SOURCE.read_text(encoding="utf-8"), filename=str(SOURCE)).body
     if isinstance(node, ast.FunctionDef) and node.name in {
         "handle_control", "activate_dialpad", "deactivate_dialpad", "deactivate_after_inactivity",
+        "load_all_config_values", "publish_runtime_snapshot",
     }], type_ignores=[]), str(SOURCE), "exec")
 
 
-class InactivityTests(unittest.TestCase):
-    """Turning the DialPad on without a touch, as the manager and CLI do."""
+class ActivationTests(unittest.TestCase):
+    """Turning the DialPad on or off from settings or a control request."""
 
     def setUp(self):
         self.now = 10_000.0
         self.namespace = {
             "time": lambda: self.now, "dialpad": False, "disable_due_inactivity_time": 120,
+            "applied_enabled": None,
             # The last touch was long ago: the user worked with the keyboard and mouse.
             "last_event_time": self.now - 600,
             "runtime": SimpleNamespace(contacts=SimpleNamespace(idle=True), current=None),
@@ -153,6 +155,32 @@ class InactivityTests(unittest.TestCase):
         self.assertTrue(self.namespace["dialpad"])
         self.namespace["deactivate_after_inactivity"](self.now + 121)
         self.assertFalse(self.namespace["dialpad"], "and still switches off after the inactivity time")
+
+    def test_context_publish_preserves_control_toggle_until_enabled_changes(self):
+        settings = {
+            "enabled": True, "disable_time": 120, "touchpad_disables": True,
+            "activation_time": 1, "slices": 4, "threshold": 90, "suppress": False,
+            "coactivator_names": (), "socket": False, "progress_threshold": 120,
+        }
+
+        def publish(name, values):
+            self.namespace["publish_runtime_snapshot"](SimpleNamespace(
+                prepared=SimpleNamespace(settings=values), function_names=(name,),
+                function_titles=(name,), function_icons=(None,)))
+
+        publish("Volume", settings)
+        self.assertTrue(self.namespace["dialpad"], "startup applies enabled")
+        self.namespace["handle_control"]("disable", self.now)
+        hardware = self.namespace["send_value_to_touchpad"]
+        hardware.reset_mock()
+        # A window switch can publish the old prepared settings while a reload is pending or rejected.
+        publish("Zoom", settings)
+        self.assertFalse(self.namespace["dialpad"])
+        publish("Zoom", {**settings, "enabled": False})
+        hardware.assert_not_called()  # The accepted setting already matches the live state.
+        publish("Zoom", settings)
+        self.assertTrue(self.namespace["dialpad"], "a later change of the setting takes effect")
+        self.namespace["config_set"].assert_called_once_with("enabled", False)
 
 
 if __name__ == "__main__":

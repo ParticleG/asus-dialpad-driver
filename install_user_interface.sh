@@ -33,7 +33,7 @@ if [[ "$USER_INTERFACE" == 1 ]]; then
     install -d -- "$INSTALL_DIR_PATH/locales" || exit 1
     install -m 644 -- "$DIALPAD_SOURCE_DIR"/locales/{en_US,zh_CN,zh_TW}.json "$INSTALL_DIR_PATH/locales/" || exit 1
     dialpad_config_cli config-set socket_enabled 1 || exit 1
-elif [[ -n "$CURRENT_USER_INTERFACE" ]]; then
+else
     # This is an explicit overlay choice, never a side effect of manager installation.
     dialpad_config_cli config-set socket_enabled 0 || exit 1
 fi

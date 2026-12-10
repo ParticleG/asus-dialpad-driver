@@ -507,7 +507,7 @@ def _center(cr, state, skin, draw_icon, labels):
         else:
             index = state.selected_index
             icon = state.icons[index] if isinstance(index, int) and 0 <= index < len(state.icons) else None
-            hint = labels["release"]
+            hint = labels["release"] if isinstance(index, int) else ""
         _icon(draw_icon, cr, icon, state.title, DIAL_R - CENTER_ICON_SIZE / 2, DIAL_R - 26 - CENTER_ICON_SIZE / 2,
               CENTER_ICON_SIZE, accent)
         _text(cr, title, DIAL_R, DIAL_R + 10, title_size, palette["text"], True)
