@@ -4,7 +4,6 @@ set -o pipefail
 
 source non_sudo_check.sh
 source install_common.sh
-dialpad_init_paths || exit 1
 
 source install_security_check.sh
 
@@ -206,6 +205,8 @@ LOGS_INSTALL_LOG_FILE_PATH="$LOGS_DIR_PATH/$LOGS_INSTALL_LOG_FILE_NAME"
         fi
     fi
 
+    dialpad_init_paths || exit 1
+
     # https://github.com/asus-linux-drivers/asus-numberpad-driver/pull/255
     if [ "$DESKTOP_SESSION" == plasma* ] && \
    ! command -v qdbus >/dev/null 2>&1 && \
@@ -244,12 +245,6 @@ LOGS_INSTALL_LOG_FILE_PATH="$LOGS_DIR_PATH/$LOGS_INSTALL_LOG_FILE_NAME"
     fi
 
     echo
-
-    PYTHON=$(command -v python3)
-    if [ -z "$PYTHON" ]; then
-        echo "Python3 not found in PATH."
-        exit 1
-    fi
 
     # xcffib (https://pypi.org/project/xcffib/) requires python >=3.10
     if ! "$PYTHON" -c "import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)"; then

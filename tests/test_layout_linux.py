@@ -20,7 +20,7 @@ from dialpad_layout import (
     revision_bytes, save_layout,
 )
 from dialpad_layout_linux import (
-    CALIBRATED_FIELDS, LoadedLayout, StatusServer, activate_layout, compile_layout, get_status,
+    CALIBRATED_FIELDS, LoadedLayout, StatusServer, activate_layout, close_virtual_device, compile_layout, get_status,
     initialize_config, load_layout, load_recovery, load_trusted_python,
     read_config, remove_user_layout, requested_layout, save_calibration, save_recovery, send_control,
     update_config, validate_device_geometry, select_keyboard_device, read_gnome_input_source,
@@ -42,6 +42,26 @@ def simple_document():
 
 
 class InputSessionTests(unittest.TestCase):
+    def test_virtual_device_close_destroys_both_uinput_versions_once(self):
+        destroyed = []
+
+        class LegacyUinput:
+            def __del__(self):
+                destroyed.append("legacy")
+
+        class ManagedUinput:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                destroyed.append("managed")
+
+        managed = ManagedUinput()
+        for device in (types.SimpleNamespace(_uinput=LegacyUinput()), types.SimpleNamespace(_uinput=managed)):
+            close_virtual_device(device)
+            close_virtual_device(device)
+        self.assertEqual(destroyed, ["legacy", "managed"])
+
     def keyboard_record(self, name, event, *, virtual=False, keys=None, word_bits=None):
         if keys is None:
             keys = (30, 44, 57, 29, 42, 56)
@@ -248,6 +268,27 @@ class LoadingTests(unittest.TestCase):
 
     def fake_libevdev(self):
         return types.SimpleNamespace(EV_KEY=object(), EV_REL=object())
+
+    def test_trusted_layout_with_strict_event_types_preserves_keys_and_plain_values(self):
+        class EventType:
+            def __eq__(self, other):
+                assert isinstance(other, EventType)
+                return self is other
+
+        key, rel = EventType(), EventType()
+        key.KEY_A = types.SimpleNamespace(type=key, name="KEY_A")
+        rel.REL_WHEEL = types.SimpleNamespace(type=rel, name="REL_WHEEL")
+        source = self.dynamic_source() + (
+            b"from libevdev import EV_KEY, EV_REL\n"
+            b"app_shortcuts['none'].update(center={'key': EV_KEY.KEY_A}, "
+            b"clockwise={'key': EV_REL.REL_WHEEL, 'value': [1], 'title': 'Scroll'})\n"
+        )
+        with mock.patch.dict("sys.modules", {"libevdev": types.SimpleNamespace(EV_KEY=key, EV_REL=rel)}):
+            layout = load_trusted_python(source, self.layouts / "strict.py")
+        actions = layout.profiles["none"].actions
+        self.assertEqual(actions["center"][0].keys, ("KEY_A",))
+        scroll = actions["clockwise"][0]
+        self.assertEqual((scroll.keys, scroll.values, scroll.metadata.title), (("REL_WHEEL",), (1,), "Scroll"))
 
     def test_equal_size_same_second_trusted_reload_ignores_stale_bytecode(self):
         path = self.layouts / "dynamic.py"
@@ -531,9 +572,8 @@ class CalibrationSaveTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.config = Path(self.temporary.name)
-        (self.config / "layouts").mkdir()
 
-    def test_a_builtin_gets_an_overriding_user_copy_that_later_saves_update(self):
+    def test_first_calibration_creates_and_activates_an_updatable_user_copy(self):
         builtin = load_layout("proartp16", self.config, ROOT)
         loaded = save_calibration(self.config, "proartp16", self.GEOMETRY, install_dir=ROOT)
         self.assertEqual(loaded.source.path, self.config / "layouts" / "proartp16.json")
@@ -550,6 +590,7 @@ class CalibrationSaveTests(unittest.TestCase):
 
     def test_another_existing_layout_is_never_overwritten(self):
         mine = self.config / "layouts" / "mine.json"
+        mine.parent.mkdir()
         save_layout(mine, normalize_document(simple_document()))
         before = mine.read_bytes()
         with self.assertRaises(FileExistsError):

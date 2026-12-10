@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from dialpad_layout import (
-    discover_layouts, dumps_layout, normalize_document, parse_json, parse_python,
+    ValidationError, discover_layouts, dumps_layout, normalize_document, parse_json, parse_python,
     resolve_layout, revision_bytes, save_layout, user_layout_path, validate_identifier,
 )
 from dialpad_layout_editor import (
@@ -38,6 +38,12 @@ from dialpad_manager_dialogs import (
 from dialpad_presets import (
     installed_applications, library_function, pack_profile, required_schema_version, shell_commands,
 )
+
+
+DEFAULT_GEOMETRY = {
+    "circle_center_x": 500, "circle_center_y": 500, "circle_diameter": 800,
+    "center_button_diameter": 300, "top_right_icon_width": 150, "top_right_icon_height": 150,
+}
 
 
 def read_manager_config(config_dir):
@@ -1006,7 +1012,7 @@ class LayoutManagerWindow(QMainWindow):
             return
         name = self._ask_name(tr("manager.rules.add_title"), tr("manager.rules.name_label"))
         if name is not None:
-            self._add_rule_named(name)
+            self._add_rule_named(name.lower())
 
     def _add_rule_named(self, name, profile=None):
         profiles = self.draft.document["app_shortcuts"]
@@ -1053,6 +1059,7 @@ class LayoutManagerWindow(QMainWindow):
         new = self._ask_name(tr("manager.rules.rename_title"), tr("manager.rules.name_label"), name)
         if new is None:
             return
+        new = new.lower()
         try:
             self.draft.document["app_shortcuts"] = rename_ordered(self.draft.document["app_shortcuts"], name, new)
         except ValueError as exc:
@@ -1490,15 +1497,18 @@ class LayoutManagerWindow(QMainWindow):
     def new_layout(self):
         if not self._guard_navigation():
             return
-        geometry = deepcopy(self.draft.document["geometry"]) if self.draft else {
-            "circle_center_x": 500, "circle_center_y": 500, "circle_diameter": 800,
-            "center_button_diameter": 300, "top_right_icon_width": 150, "top_right_icon_height": 150,
-        }
+        geometry = self.draft.document["geometry"] if self.draft else DEFAULT_GEOMETRY
         document = {"schema_version": 1, "name": "New preset", "geometry": geometry, "app_shortcuts": {"none": {}}}
+        try:
+            layout = normalize_document(document)
+        except ValidationError:
+            document["geometry"] = DEFAULT_GEOMETRY
+            layout = normalize_document(document)
+        draft = DocumentDraft.opened(layout)
+        draft.baseline = None
         self.source = None
         self.source_revision = None
-        self.draft = DocumentDraft.opened(normalize_document(document))
-        self.draft.baseline = None
+        self.draft = draft
         self._suggested_identifier = "my_layout"
         self._populate_form()
         self._highlight_source()
@@ -1761,7 +1771,8 @@ class LayoutManagerWindow(QMainWindow):
                 self._error(tr("manager.state.instance_changed_title"), tr("manager.state.instance_changed_body"))
             elif replacement_acknowledged(self.runtime_status, self.pending_removal):
                 self._finish_pending_removal()
-            elif self.runtime_status.get("state") == "rejected":
+            elif (self.runtime_status.get("state") == "rejected"
+                  and self.runtime_status.get("generation", -1) > self.pending_removal.generation):
                 self.pending_removal = None
                 self._error(tr("manager.state.replacement_rejected_title"), tr("manager.state.replacement_rejected_body"))
         self._update_state()

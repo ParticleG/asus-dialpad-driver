@@ -329,7 +329,7 @@ class KWinScript:
 DESKTOP_INTROSPECTION = f"""<node>
   <interface name="{DBUS_INTERFACE}">
     <method name="SetActiveWindow">
-      <arg type="u" name="pid" direction="in"/>
+      <arg type="i" name="pid" direction="in"/>
       <arg type="s" name="caption" direction="in"/>
     </method>
   </interface>
@@ -341,7 +341,7 @@ def handle_desktop_call(method: str, params: tuple, on_window) -> bool:
     if method != "SetActiveWindow":
         return False
     pid, caption = params
-    on_window(binary_from_pid(pid) if pid else None, caption or None)
+    on_window(binary_from_pid(pid) if pid > 0 else None, caption or None)
     return True
 
 

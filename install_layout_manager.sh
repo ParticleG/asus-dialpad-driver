@@ -16,13 +16,7 @@ case "$RESPONSE" in
     [yY][eE][sS]|[yY])
         dialpad_install_backend || exit 1
         dialpad_install_qt_dependencies || exit 1
-        install -m 644 -- "$DIALPAD_SOURCE_DIR/dialpad_layout_manager.py" \
-            "$DIALPAD_SOURCE_DIR/dialpad_layout_editor.py" "$DIALPAD_SOURCE_DIR/dialpad_manager_dialogs.py" \
-            "$DIALPAD_SOURCE_DIR/dialpad_presets.py" "$DIALPAD_SOURCE_DIR/dialpad_capture.py" \
-            "$DIALPAD_SOURCE_DIR/dialpad_overlay.py" "$DIALPAD_SOURCE_DIR/dialpad_painter.py" \
-            "$DIALPAD_SOURCE_DIR/dialpad_help.py" \
-            "$DIALPAD_SOURCE_DIR/dialpad_i18n.py" "$DIALPAD_SOURCE_DIR/laptop_dialpad_layouts" \
-            "$DIALPAD_SOURCE_DIR/laptop_touchpad_dialpad_layouts.csv" "$INSTALL_DIR_PATH/" || exit 1
+        (cd -- "$DIALPAD_SOURCE_DIR" && install -m 644 -- "${DIALPAD_MANAGER_FILES[@]}" "$INSTALL_DIR_PATH/") || exit 1
         install -d -- "$INSTALL_DIR_PATH/locales" || exit 1
         install -m 644 -- "$DIALPAD_SOURCE_DIR"/locales/{en_US,zh_CN,zh_TW}.json "$INSTALL_DIR_PATH/locales/" || exit 1
         # Retire only the manager-owned source-text catalogs from older installs.

@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import shlex
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -17,7 +19,7 @@ except ImportError as exc:
     raise unittest.SkipTest("The optional manager requires PySide6") from exc
 
 from dialpad_help import HelpDialog
-from dialpad_i18n import current_language, initialize_i18n, language_for, load_catalog, tr
+from dialpad_i18n import current_language, initialize_i18n, language_for, load_catalog, saved_preference, tr
 from dialpad_layout import normalize_document, save_layout
 from dialpad_layout_editor import ActionDialog
 from dialpad_layout_manager import LayoutManagerWindow
@@ -71,6 +73,13 @@ class HelpLanguageTests(unittest.TestCase):
         self.assertEqual(language_for("obsolete-language", "zh_HK"), "zh_TW")
         with self.assertRaises(ValueError):
             load_catalog("en", self.root)
+
+    def test_overlay_reads_language_saved_by_manager_settings(self):
+        # Qt caches its settings paths; give the writer a fresh process and configuration.
+        with mock.patch.dict(os.environ, HOME=str(self.root), XDG_CONFIG_HOME=str(self.config)):
+            subprocess.run([sys.executable, "-c", "from dialpad_i18n import save_language_preference; "
+                            "save_language_preference('zh_TW')"], cwd=Path(__file__).resolve().parents[1], check=True)
+            self.assertEqual(saved_preference(), "zh_TW")
 
     def test_legacy_english_preference_resolves_to_the_standard_catalog(self):
         self.settings.setValue("ui/language", "en")

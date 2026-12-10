@@ -289,8 +289,8 @@ def application_dirs(environ=os.environ):
             Path.home() / ".local/share/flatpak/exports/share/applications"]
 
 
-def _program(exec_line):
-    """The program an Exec line starts, without env assignments and field codes."""
+def _application_rule(exec_line):
+    """Match the executable basename, or the final component of a Flatpak app ID."""
     try:
         words = shlex.split(exec_line)
     except ValueError:
@@ -299,9 +299,11 @@ def _program(exec_line):
     while words and (words[0] == "env" or ("=" in words[0] and not words[0].startswith("/"))):
         words.pop(0)
     if words and Path(words[0]).name == "flatpak" and "run" in words:
-        rest = [word for word in words[words.index("run") + 1:] if not word.startswith("-")]
-        return rest[0] if rest else None
-    return words[0] if words else None
+        for word in words[words.index("run") + 1:]:
+            if not word.startswith("-"):
+                return word.rsplit(".", 1)[-1].lower()
+        return None
+    return Path(words[0]).name.lower() if words else None
 
 
 def installed_applications(directories=None):
@@ -328,11 +330,9 @@ def installed_applications(directories=None):
                     or entry.get("Hidden", "").lower() == "true" or not entry.get("Exec")):
                 found[path.name] = None
                 continue
-            program = _program(entry["Exec"])
-            if not program:
+            rule = _application_rule(entry["Exec"])
+            if not rule:
                 continue
-            # A rule key matches the lowercased program path: the program's name does.
-            rule = Path(program).name.lower() if "/" in program else program.split(".")[-1].lower()
             found[path.name] = {"name": entry.get("Name", path.stem), "rule": rule,
                                 "icon": entry.get("Icon", ""), "desktop_id": path.name}
     return sorted((app for app in found.values() if app), key=lambda app: app["name"].casefold())

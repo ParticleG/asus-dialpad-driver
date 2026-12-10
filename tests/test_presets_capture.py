@@ -106,6 +106,7 @@ class PresetTests(unittest.TestCase):
             entry(system, "org.gimp.GIMP.desktop", Type="Application", Name="GNU Image Manipulation Program",
                   Exec="flatpak run --branch=stable org.gimp.GIMP %U", Icon="org.gimp.GIMP")
             entry(system, "code.desktop", Name="Visual Studio Code", Exec="env GDK_BACKEND=x11 /usr/share/code/code %F")
+            entry(system, "gimp.desktop", Name="GIMP", Exec="gimp-2.10 %U")
             entry(system, "hidden.desktop", Name="Shadowed", Exec="shadowed")
             entry(user, "hidden.desktop", Name="Shadowed", Exec="shadowed", Hidden="true")
             entry(system, "tool.desktop", Name="Helper", Exec="helper", NoDisplay="true")
@@ -113,8 +114,9 @@ class PresetTests(unittest.TestCase):
             (system / "broken.desktop").write_text("not an ini file", encoding="utf-8")
             applications = installed_applications([user, system])
         self.assertEqual([(app["name"], app["rule"]) for app in applications],
-                         [("GNU Image Manipulation Program", "gimp"), ("Visual Studio Code", "code")])
-        self.assertEqual(applications[0]["icon"], "org.gimp.GIMP")
+                         [("GIMP", "gimp-2.10"), ("GNU Image Manipulation Program", "gimp"),
+                          ("Visual Studio Code", "code")])
+        self.assertEqual(applications[1]["icon"], "org.gimp.GIMP")
 
 
 class CaptureTests(unittest.TestCase):
