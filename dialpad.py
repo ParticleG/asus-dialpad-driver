@@ -1336,6 +1336,8 @@ def listen_touchpad_events():
                     pressed_keys = value
                 elif kind == "control":
                     handle_control(value, time())
+            if dialpad and ring.dismiss_requested():
+                deactivate_dialpad()
             # Drain actual nonblocking input before examining the commit boundary.
             try:
                 for event in d_t.events():

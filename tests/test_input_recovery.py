@@ -8,6 +8,7 @@ import ast
 import os
 from pathlib import Path
 import selectors
+import socket
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -206,6 +207,18 @@ class InputRecoveryTests(unittest.TestCase):
         self.assertEqual(namespace["d_t"].sync_count, 1501)
         self.assertEqual(self.executed, [])
         namespace["log"].exception.assert_not_called()
+
+    def test_ring_dismissal_turns_off_the_pad_without_another_touch(self):
+        namespace = self.namespace([("events", [])])
+        driver, peer = socket.socketpair()
+        with driver, peer:
+            ring = RingLink("test", connect=lambda path: driver)
+            namespace["ring"] = ring
+            self.assertTrue(ring.open())
+            peer.sendall(b'{"type":"dismiss"}\n')
+            namespace["listen_touchpad_events"]()
+            namespace["deactivate_dialpad"].assert_called_once_with()
+            self.assertEqual(self.executed, [])
 
     def test_sync_events_update_contact_state_but_are_not_replayed_as_gestures(self):
         namespace = self.namespace([("drop", touch(CENTER_X, CENTER_Y)[:-1]), ("events", lift())])

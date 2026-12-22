@@ -5,11 +5,13 @@ functions and their actions; a provider only says when the ring is wanted and
 where the finger is. Messages are JSON objects, one per line, on a Unix
 stream socket the ring listens on:
 
-    {"type": "open"}                               the DialPad was switched on
+    {"type": "open", "dismiss": true}              the DialPad was switched on
     {"type": "touch", "angle": 42.0, "center": false}
                                                    clockwise degrees from the top
     {"type": "lift"}                               the finger left the dial
     {"type": "close"}                              the DialPad was switched off
+
+The ring may reply with {"type": "dismiss"} to turn off the DialPad.
 
 Without a listening ring the link stays inactive and the driver interprets
 the layout itself. This module opens no device and imports no driver state.
@@ -21,8 +23,8 @@ import os
 import socket
 
 SOCKET_NAME = "dms-action-ring.sock"
-# A ring that does not read must not stall the touchpad thread.
-SEND_TIMEOUT = 0.05
+# Bound the connection attempt; a connected socket never waits for I/O.
+CONNECT_TIMEOUT = 0.05
 # Finger movement below this is not worth a message.
 ANGLE_STEP = 1.0
 
@@ -40,6 +42,7 @@ class RingLink:
         self._connect = connect or self._unix_connect
         self._sock = None
         self._touch = None
+        self._reply = b""
 
     @property
     def active(self) -> bool:
@@ -49,8 +52,9 @@ class RingLink:
     def _unix_connect(path):
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            sock.settimeout(SEND_TIMEOUT)
+            sock.settimeout(CONNECT_TIMEOUT)
             sock.connect(path)
+            sock.setblocking(False)
         except OSError:
             sock.close()
             raise
@@ -68,6 +72,7 @@ class RingLink:
 
     def _drop(self):
         sock, self._sock, self._touch = self._sock, None, None
+        self._reply = b""
         if sock is not None:
             try:
                 sock.close()
@@ -84,7 +89,34 @@ class RingLink:
             except OSError:
                 return False
         self._touch = None
-        return self._send({"type": "open"})
+        return self._send({"type": "open", "dismiss": True})
+
+    def dismiss_requested(self) -> bool:
+        """Read an optional reply without waiting on the touchpad thread."""
+        if self._sock is None:
+            return False
+        try:
+            chunk = self._sock.recv(256, socket.MSG_DONTWAIT)
+        except BlockingIOError:
+            return False
+        except OSError:
+            self._drop()
+            return False
+        if not chunk:
+            self._drop()
+            return False
+
+        *lines, self._reply = (self._reply + chunk).split(b"\n")
+        if len(self._reply) > 256:
+            self._drop()
+            return False
+        for line in lines:
+            try:
+                if json.loads(line) == {"type": "dismiss"}:
+                    return True
+            except ValueError:
+                continue
+        return False
 
     def touch(self, angle: float, center: bool) -> None:
         center = bool(center)

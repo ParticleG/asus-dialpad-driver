@@ -1,5 +1,6 @@
 """The Action Ring link: what a ring is told, and what happens without one."""
 import json
+import socket
 import unittest
 
 from dialpad_ring import RingLink, default_path
@@ -50,7 +51,7 @@ class RingLinkTest(unittest.TestCase):
         ring.lift()
         ring.close()
         self.assertEqual(sock.sent, [
-            {"type": "open"},
+            {"type": "open", "dismiss": True},
             {"type": "touch", "angle": 42.0, "center": False},
             {"type": "touch", "angle": 0, "center": True},
             {"type": "lift"},
@@ -95,6 +96,19 @@ class RingLinkTest(unittest.TestCase):
         ring.touch(10, False)
         self.assertTrue(ring.open())
         self.assertTrue(ring.active)
+
+    def test_dismiss_reply_can_arrive_in_several_reads(self):
+        driver, peer = socket.socketpair()
+        with driver, peer:
+            ring = link(driver)
+            self.assertTrue(ring.open())
+            self.assertFalse(ring.dismiss_requested())
+            peer.sendall(b'{"type":"other"}\n{"type":"dis')
+            self.assertFalse(ring.dismiss_requested())
+            peer.sendall(b'miss"}\n')
+            self.assertTrue(ring.dismiss_requested())
+            self.assertFalse(ring.dismiss_requested())
+            ring.close()
 
 
 if __name__ == "__main__":
