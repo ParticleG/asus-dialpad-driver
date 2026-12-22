@@ -3,7 +3,7 @@
 [![License: GPL v2](https://img.shields.io/badge/License-GPLv2-blue.svg)](https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html)
 ![Maintainer](https://img.shields.io/badge/maintainer-ldrahnik-blue)
 [![GitHub Release](https://img.shields.io/github/release/asus-linux-drivers/asus-dialpad-driver.svg?style=flat)](https://github.com/asus-linux-drivers/asus-dialpad-driver/releases)
-[![GitHub commits](https://img.shields.io/github/commits-since/asus-linux-drivers/asus-dialpad-driver/v2.6.0.svg)](https://GitHub.com/asus-linux-drivers/asus-dialpad-driver/commit/)
+[![GitHub commits](https://img.shields.io/github/commits-since/asus-linux-drivers/asus-dialpad-driver/v2.6.1.svg)](https://GitHub.com/asus-linux-drivers/asus-dialpad-driver/commit/)
 [![GitHub issues-closed](https://img.shields.io/github/issues-closed/asus-linux-drivers/asus-dialpad-driver.svg)](https://GitHub.com/asus-linux-drivers/asus-dialpad-driver/issues?q=is%3Aissue+is%3Aclosed)
 [![GitHub pull-requests closed](https://img.shields.io/github/issues-pr-closed/asus-linux-drivers/asus-dialpad-driver.svg)](https://github.com/asus-linux-drivers/asus-dialpad-driver/compare)
 [![Ask Me Anything !](https://img.shields.io/badge/Ask%20about-anything-1abc9c.svg)](https://github.com/asus-linux-drivers/asus-dialpad-driver/issues/new/choose)
@@ -129,7 +129,7 @@ $ git clone https://github.com/asus-linux-drivers/asus-dialpad-driver
 $ cd asus-dialpad-driver
 # now you are using master branch with the latest changes which may be not stable
 # jump to the latest release of stable version:
-$ git checkout v2.6.0
+$ git checkout v2.6.1
 ```
 
 or customized install:
@@ -139,6 +139,8 @@ $ bash install.sh
 
 # ENV VARS (with the defaults)
 INSTALL_DIR_PATH="/usr/share/asus-dialpad-driver"
+CONFIG_FILE_DIR_PATH="$HOME/.config/asus-dialpad-driver"
+CONFIG_FILE_NAME="dialpad_dev"
 LOGS_DIR_PATH="/var/log/asus-dialpad-driver" # only for install and uninstall logs
 INSTALL_UDEV_DIR_PATH="/usr/lib/udev"
 ```
@@ -290,7 +292,7 @@ To add it to your system’s flake.
     inputs = {
         # ---Snip---
         asus-dialpad-driver = {
-          url = "github:asus-linux-drivers/asus-dialpad-driver/v2.6.0"; # use this line for the latest release of stable version
+          url = "github:asus-linux-drivers/asus-dialpad-driver/v2.6.1"; # use this line for the latest release of stable version
           # url = "github:asus-linux-drivers/asus-dialpad-driver"; # or this line for using master branch with the latest changes which may be not stable
           inputs.nixpkgs.follows = "nixpkgs";
         };
@@ -330,7 +332,7 @@ $ bash uninstall.sh
 
 # ENV VARS (with the defaults)
 INSTALL_DIR_PATH="/usr/share/asus-dialpad-driver"
-CONFIG_FILE_DIR_PATH="$INSTALL_DIR_PATH"
+CONFIG_FILE_DIR_PATH="$HOME/.config/asus-dialpad-driver"
 CONFIG_FILE_NAME="dialpad_dev"
 LOGS_DIR_PATH="/var/log/asus-dialpad-driver" # only for install and uninstall logs
 SERVICE_INSTALL_DIR_PATH="$HOME/.config/systemd/user"
@@ -379,7 +381,7 @@ bash install_layout_manager.sh
 
 Run installer scripts from this checkout as a normal user, not with `sudo bash`. The standalone manager installer needs Python venv support; it installs the shared model, catalogs, layouts, Qt dependencies, and both editor modules. The desktop entry starts the same launcher. `DIALPAD_BIN_DIR_PATH` and `DIALPAD_APPLICATIONS_DIR_PATH` override launcher/desktop destinations.
 
-For an existing driver, use **its actual configuration directory**, including a custom `CONFIG_FILE_DIR_PATH`. Ordinary installation defaults to `/usr/share/asus-dialpad-driver`; Nix uses the user's XDG config directory under `asus-dialpad-driver`. Multiple directories represent separate driver instances, not interchangeable fallback locations.
+For an existing driver, use **its actual configuration directory**, including a custom `CONFIG_FILE_DIR_PATH`. Ordinary installation, packages and Nix default to the user's XDG configuration directory, `~/.config/asus-dialpad-driver`; an installation that recorded its directory in `<install_dir>/.installation.json` keeps it, and `install.sh` moves an older `<install_dir>/dialpad_dev` there. Multiple directories represent separate driver instances, not interchangeable fallback locations.
 
 From a checkout:
 
@@ -604,7 +606,7 @@ asus-dialpad-layout save-calibration        # write the result into a user layou
 asus-dialpad-layout control calibrate-cancel
 ```
 
-`control toggle` suits a desktop keyboard shortcut. During calibration every touch is a stroke to measure: nothing moves the pointer and no gesture runs. Trace the printed ring in one stroke (at least three quarters of it), lift, then trace the centre button. A stroke that is too short, covers too little of the circle, is not round, or (for the centre) is not inside the ring is reported as an error code and can be repeated; calibration ends after two minutes without a result. `save-calibration [identifier]` writes the four measured fields (`circle_center_x`, `circle_center_y`, `circle_diameter`, `center_button_diameter`) into a user JSON layout, by default with the applied layout's identifier: a user JSON layout is updated in place (guarded by its revision), a built-in or Python layout gets a user copy that takes precedence over it, and another existing file is never overwritten. The driver then reloads it like any activation.
+`control toggle` suits a desktop keyboard shortcut. During calibration every touch is a stroke to measure: nothing moves the pointer and no gesture runs. Trace the whole printed ring in one stroke, lift, then trace the centre button. A stroke that is too short, covers too little of the circle, is not round, or (for the centre) is not inside the ring is reported as an error code and can be repeated; calibration ends after two minutes without a result. `save-calibration [identifier]` writes the four measured fields (`circle_center_x`, `circle_center_y`, `circle_diameter`, `center_button_diameter`) into a user JSON layout, by default with the applied layout's identifier: a user JSON layout is updated in place (guarded by its revision), a built-in or Python layout gets a user copy that takes precedence over it, and another existing file is never overwritten. The driver then reloads it like any activation.
 
 After a successful commit, normalized executable-code-free layout data and provenance are saved in `<config_dir>/.layout-state/last-successful.json`. The recovery write fsyncs the file before atomic replacement and the directory afterward. If persistence fails, the live revision remains applied but `recovery_current` is false and `recovery_error` explains why; this is not reported as runtime rollback.
 
@@ -632,6 +634,7 @@ Layouts below are named by laptop models, but the name is not important. What is
 | ------------ | ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
 | <a id="asusvivobook16x"></a><br><br><br><br><br>asusvivobook16x<br><br><br><br><br><br><br> | not nested                                                                | ![](images/Asus-Vivobook-16-x.png)                                             |
 | <a id="proartp16"></a><br><br><br><br><br>proartp16<br><br><br><br><br><br><br> | nested                                                               | ![](images/Asus-ProArt-P16.png)   |
+| <a id="proartp16-3014"></a><br><br><br><br><br>proartp16-3014<br><br><br><br><br><br><br> | `proartp16` measured for the `093A:3014` touchpad; a layout named `<layout>-<touchpad product id>` is suggested instead of `<layout>` on that touchpad | ![](images/Asus-ProArt-P16.png)   |
 | <a id="zenbookpro14"></a><br><br><br><br><br>zenbookpro14<br><br><br><br><br><br><br> | nested                                                               | ![](images/Asus-Zenbook-Pro-14.jpg)   |
 
 
@@ -640,7 +643,7 @@ Layouts below are named by laptop models, but the name is not important. What is
 **How to start DialPad without systemd service?**
 
 - install in standard way using `bash install.sh` and answer no to the question about using `systemd`
-- The first positional layout argument remains a fallback; nonempty `[main] layout` takes precedence. The second argument selects the configuration directory (default: current directory). The directory no longer requires a trailing slash.
+- The first positional layout argument remains a fallback; nonempty `[main] layout` takes precedence. The second argument selects the configuration directory (default: `~/.config/asus-dialpad-driver`, which is created when missing). The directory no longer requires a trailing slash.
 
 ```
 /usr/share/asus-dialpad-driver/.env/bin/python3 /usr/share/asus-dialpad-driver/dialpad.py <asusvivobook16x|proartp16|..>
@@ -748,7 +751,7 @@ top_right_icon_coactivator_key = Alt
 
 ### Configuration file
 
-Settings live in `<config_dir>/dialpad_dev` (`/usr/share/asus-dialpad-driver/dialpad_dev` for a default ordinary installation; the XDG configuration directory on Nix). Use `config-set` for concurrent-safe changes. Example:
+Settings live in `<config_dir>/dialpad_dev` (`~/.config/asus-dialpad-driver/dialpad_dev` by default). Use `config-set` for concurrent-safe changes. Example:
 
 ```
 [main]

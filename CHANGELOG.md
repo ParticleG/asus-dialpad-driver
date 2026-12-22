@@ -25,7 +25,6 @@
 - Share one optional Qt renderer between the live floating overlay and the manager's non-executing tool-ring preview; expose preview navigation beside the named-function metadata editor.
 - Address manager/editor/help messages with stable dot-separated semantic keys backed by nested `en_US.json`, `zh_CN.json`, and `zh_TW.json` resources, replacing English-source lookups and the old flat catalogs.
 - User services, installed, packaged or from Nix, run with `NoNewPrivileges` and related hardening: commands of dial actions can never gain privileges through sudo, pkexec or other setuid helpers.
-- `python-periphery` is optional: hidraw and `i2ctransfer` come first, and Arch and Fedora do not package it.
 
 ### Fixed
 
@@ -55,12 +54,22 @@
 - Keep upstream's dropped-event recovery semantics in the runtime owner: a contact that was down while frames were lost is ignored until it lifts, so an interrupted gesture cannot run its release action.
 - Remove the hidraw udev rule under the name the installer creates, and treat it as an owned artifact during partial-install removal.
 - A configured co-activator accepts either the left or the right key of its modifier; on X11 it also accepts keys held on another keyboard, as before.
+- Add the `proartp16-3014` layout for ProArt P16 laptops with the `093A:3014` touchpad, whose printed ring sits about 4 mm from the `proartp16` circle; the packaged driver and the setup wizard now also prefer a layout named after the touchpad's product id, as the installer does.
+- The KWin script sends the active window's pid as a string, so Plasma 6 delivers it whether it marshals the JavaScript number as an integer or a double.
+- Guided calibration needs the whole ring in one stroke, and the measured dial reaches past the traced path by the finger's wander (at most 30 touchpad units, about 1 mm on the ProArt P16), so touches on the ring's edge stay on the dial.
+
+## 2.6.1 (12.12.2026)
+
+### Fixed
+
+- Controling the backlight via `hidraw` (`i2c` stays as a fallback) (credits @dmytrogajewski)
+- Dropped-input recovery (credits @dmytrogajewski)
 
 ## 2.6.0 (11.10.2026)
 
 ### Feature
 
-- Added controling the backlight via `hidraw` (I2C stays as a fallback) (credits @lordyoyi, @ldrahnik)
+- Added controling the backlight via `hidraw` (`i2c` stays as a fallback) (credits @lordyoyi, @ldrahnik)
 
 ### Fixed
 

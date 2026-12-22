@@ -132,6 +132,38 @@ class CalibrationTests(unittest.TestCase):
                                             "circle_diameter": 919, "center_button_diameter": 364})
         self.assertEqual(session.state()["message"], "finished")
 
+    def test_ring_needs_the_whole_circle_and_covers_the_finger_wander(self):
+        session = CalibrationSession(now=0)
+        # Five sixths of the ring: on hardware such a trace put the centre 1.3 mm off.
+        for x, y in circle(CX, CY, RADIUS, sweep=300):
+            session.add_point(x, y)
+        session.finish_stroke()
+        self.assertEqual((session.step, session.error), ("ring", "partial"))
+        # A finger following the edge wanders 15 units either side of it.
+        for index, (x, y) in enumerate(circle(CX, CY, 400)):
+            wander = 15 if index % 2 else -15
+            angle = math.atan2(y - CY, x - CX)
+            session.add_point(x + wander * math.cos(angle), y + wander * math.sin(angle))
+        session.finish_stroke()
+        self.assertEqual((session.step, session.error), ("center", ""))
+        cx, cy, radius = session.circles["ring"]
+        self.assertAlmostEqual(cx, CX, delta=1)
+        self.assertAlmostEqual(cy, CY, delta=1)
+        self.assertGreaterEqual(radius, 415, "touches on the outer side of the traced path stay on the dial")
+        self.assertLess(radius, 440)
+
+    def test_a_shaky_ring_trace_widens_the_dial_by_at_most_the_margin(self):
+        session = CalibrationSession(now=0)
+        # 25 units either side of the traced edge, as a hurried hand draws it.
+        for index, (x, y) in enumerate(circle(CX, CY, 400)):
+            wander = 25 if index % 2 else -25
+            angle = math.atan2(y - CY, x - CX)
+            session.add_point(x + wander * math.cos(angle), y + wander * math.sin(angle))
+        session.finish_stroke()
+        self.assertEqual((session.step, session.error), ("center", ""))
+        self.assertGreater(2 * session.measured["rms"], CalibrationSession.MAX_RING_MARGIN)
+        self.assertAlmostEqual(session.circles["ring"][2], 400 + CalibrationSession.MAX_RING_MARGIN, delta=2)
+
     def test_short_or_wobbly_strokes_are_rejected(self):
         session = CalibrationSession(now=0)
         for x, y in circle(CX, CY, RADIUS, count=10):
